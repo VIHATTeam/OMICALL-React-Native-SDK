@@ -66,7 +66,7 @@ POST /sdk-app/call-center/agent-extension/init
 {
   "uuid": "xxx-xxx-xxx",
   "phoneNumber": {
-    "number": "983223550",
+    "number": "900000000",
     "region": "VN"
   },
   "sipNumber": "8989222222",
@@ -88,10 +88,10 @@ POST /sdk-app/call-center/agent-extension/init
 {
   "keyEnabled": false,
   "payload": {
-    "domain": "omicalltest1",
+    "domain": "your_realm",
     "outboundProxy": "vh.omicrm.com",
     "extension": "11111113",
-    "password": "ienD5bsc"
+    "password": "sip_password"
   },
   "statusCode": 9999,
   "status_code": 9999
@@ -121,7 +121,7 @@ POST /sdk-app/call-center/customer-extension/init
 {
   "uuid": "xxx-xxx-xxx",
   "phoneNumber": {
-    "number": "983223550",
+    "number": "900000000",
     "region": "VN"
   },
   "fullName": "Customer 01"
@@ -143,10 +143,10 @@ POST /sdk-app/call-center/customer-extension/init
 {
   "keyEnabled": false,
   "payload": {
-    "domain": "omicalltest1",
+    "domain": "your_realm",
     "outboundProxy": "vh.omicrm.com",
     "sipUser": "44444443",
-    "password": "ienD5bsc"
+    "password": "sip_password"
   },
   "statusCode": 9999,
   "status_code": 9999
@@ -373,16 +373,16 @@ import {
 
 const credentials = await myBackend.createExtension({
   uuid: 'user-unique-id',
-  phoneNumber: { number: '983223550', region: 'VN' },
+  phoneNumber: { number: '900000000', region: 'VN' },
   fullName: 'User 01',
   // For agents, also include: sipNumber: '8989222222'
 });
 
 // credentials = {
-//   domain: 'omicalltest1',         → realm
+//   domain: 'your_realm',           → realm
 //   outboundProxy: 'vh.omicrm.com', → host
 //   extension: '11111113',          → userName
-//   password: 'ienD5bsc',           → password
+//   password: 'sip_password', → password
 // }
 
 // ---------- 2. Initialize SDK ----------

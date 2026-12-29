@@ -167,11 +167,11 @@ export const TestEventsScreen = () => {
     const testRegisterWithHideNotification = async () => {
         try {
             const result = await initCallWithUserPassword({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
                 isVideo: false,
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0',
+                fcmToken: 'YOUR_FCM_TOKEN',
                 hideNotification: true // ✅ Option mới để ẩn thông báo
             });
             addEvent(`Register with Hide Notification: ${result ? 'Success' : 'Failed'}`);
@@ -185,11 +185,11 @@ export const TestEventsScreen = () => {
     const testRegisterNormal = async () => {
         try {
             const result = await initCallWithUserPassword({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
                 isVideo: false,
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0',
+                fcmToken: 'YOUR_FCM_TOKEN',
                 hideNotification: false // ✅ Không ẩn thông báo
             });
             addEvent(`Register Normal: ${result ? 'Success' : 'Failed'}`);
@@ -205,11 +205,11 @@ export const TestEventsScreen = () => {
         try {
             addEvent('🔇 Testing Silent Registration...');
             const result = await initCallWithUserPassword({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
                 isVideo: false,
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0'
+                fcmToken: 'YOUR_FCM_TOKEN'
             });
 
             addEvent(`🔇 Silent Registration Result: ${result ? 'SUCCESS' : 'FAILED'}`);
@@ -225,10 +225,10 @@ export const TestEventsScreen = () => {
         try {
             addEvent('🔍 Testing Credential Check...');
             const result = await checkCredentials({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0'
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
+                fcmToken: 'YOUR_FCM_TOKEN'
             });
 
             addEvent(`🔍 Credential Check Result: ${result.success ? 'VALID' : 'INVALID'} - ${result.message}`);
@@ -244,11 +244,11 @@ export const TestEventsScreen = () => {
         try {
             addEvent('⚙️ Testing Register with Options (No Notification)...');
             const result = await registerWithOptions({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
                 isVideo: false,
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0',
+                fcmToken: 'YOUR_FCM_TOKEN',
                 showNotification: false,
                 enableAutoUnregister: false
             });
@@ -266,11 +266,11 @@ export const TestEventsScreen = () => {
         try {
             addEvent('⚙️ Testing Register with Options (With Notification)...');
             const result = await registerWithOptions({
-                userName: '121',
-                password: '1jJKD4Ps6X',
-                realm: 'vh.omicrm.com',
+                userName: 'YOUR_SIP_USER',
+                password: 'YOUR_SIP_PASSWORD',
+                realm: 'YOUR_REALM',
                 isVideo: false,
-                fcmToken: 'fPdwn_r9RyWxpFukix14sc:APA91bFJSSikf3UlRsUfFGfcPz3cKqYgME3orA5s43KEttFZirMpkn1fNLk675pPppyqcttSnk9SXYjNzK-Hpnbw02JW_rOgxS8644MyuKyfz2Xm5D1HbZ0',
+                fcmToken: 'YOUR_FCM_TOKEN',
                 showNotification: true,
                 enableAutoUnregister: true
             });
