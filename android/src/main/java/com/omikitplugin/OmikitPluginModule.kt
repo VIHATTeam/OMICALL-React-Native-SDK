@@ -482,6 +482,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       client.addCallStateListener(this)
       listenForRegistrationResults(ctx.applicationContext)
       client.addCallStateListener(autoUnregisterListener)
+      reactApplicationContext?.addLifecycleEventListener(answerIntentListener)
       client.setDebug(false)
     }
   }
@@ -1874,9 +1875,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
         if (isAcceptedCall) {
           // Try to answer immediately if possible (may fail if SDK not ready)
           try {
-            OmiClient.getInstance(act, true)?.let { client ->
-              client.pickUp()
-            } ?: Log.w("PICKUP-FIX", "⚠️ OmiClient not ready, will auto-answer in getInitialCall()")
+            answerFromIntent(act, intent)
           } catch (e: Exception) {
             Log.w("PICKUP-FIX", "⚠️ Cannot answer immediately (SDK not ready): ${e.message}. Will auto-answer in getInitialCall()")
           }
@@ -1884,6 +1883,27 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       } catch (e: Exception) {
         Log.e("PICKUP-FIX", "❌ Error in handlePickupIntentEarly: ${e.message}", e)
       }
+    }
+
+    private const val EXTRA_ANSWER_HANDLED = "omikitplugin.answerHandled"
+
+    /// Answers the call if [intent] comes from the "Answer" button of the incoming call. The plugin
+    /// and the host app's MainActivity may both pass the same intent, and an activity keeps its
+    /// intent across resumes, so each intent answers once, and only the call it was made for.
+    private fun answerFromIntent(context: Context, intent: Intent) {
+      if (!intent.getBooleanExtra(SipServiceConstants.ACTION_IS_INCOMING_CALL, false) ||
+        !intent.getBooleanExtra(SipServiceConstants.ACTION_ACCEPT_INCOMING_CALL, false) ||
+        intent.getBooleanExtra(EXTRA_ANSWER_HANDLED, false)) return
+      intent.putExtra(EXTRA_ANSWER_HANDLED, true)
+
+      val answeredCall = intent.getStringExtra(SipServiceConstants.PARAM_UUID)
+      val currentCall = NotificationService.transactionId
+      if (!answeredCall.isNullOrEmpty() && !currentCall.isNullOrEmpty() && answeredCall != currentCall) {
+        Log.w("OmikitPlugin", "Ignoring the Answer button of an earlier call")
+        return
+      }
+      Log.d("OmikitPlugin", "Answering the call from the Answer button")
+      OmiClient.getInstance(context).pickUp()
     }
 
     fun onGetIntentFromNotification(
@@ -1911,9 +1931,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
             activeCall?.uuid
           )
         } else {
-          if (isAcceptedCall) {
-            OmiClient.getInstance(context).pickUp()
-          }
+          answerFromIntent(context, intent)
           OmiKitUtils().setStatusPendingCall(context, isAcceptedCall)
         }
       }
@@ -2199,6 +2217,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
   }
 
   override fun onNewIntent(intent: Intent) {
+    answerFromIntent(reactApplicationContext!!, intent)
     if (intent.hasExtra(SipServiceConstants.PARAM_IS_MISSED_CALL)) {
       if (intent.getBooleanExtra(SipServiceConstants.PARAM_IS_MISSED_CALL, false)) {
         val map: WritableMap = WritableNativeMap()
@@ -2207,6 +2226,19 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
         sendEvent(CLICK_MISSED_CALL, map)
       }
     }
+  }
+
+  // The activity can also be created by the "Answer" button: that intent never reaches onNewIntent.
+  private val answerIntentListener = object : LifecycleEventListener {
+    override fun onHostResume() {
+      val intent = currentActivity?.intent ?: return
+      if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+        answerFromIntent(reactApplicationContext!!, intent)
+      }
+    }
+
+    override fun onHostPause() {}
+    override fun onHostDestroy() {}
   }
 
   override fun onCatalystInstanceDestroy() {
