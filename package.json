@@ -1,6 +1,6 @@
 {
   "name": "omikit-plugin",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "description": "Omikit Plugin by ViHAT",
   "main": "lib/commonjs/index",
   "module": "lib/module/index",
@@ -20,6 +20,7 @@
     "expo-module.config.json",
     "!lib/typescript/example",
     "!ios/build",
+    "!ios/**/xcuserdata",
     "!android/build",
     "!android/gradle",
     "!android/gradlew",

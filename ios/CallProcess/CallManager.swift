@@ -175,60 +175,76 @@ class CallManager {
     }
   }
   
-  func initWithApiKeyEndpoint(params: [String: Any]) -> Bool {
-    //request permission
-    var result = false
-    if let usrUuid = params["usrUuid"] as? String, let fullName = params["fullName"] as? String, let apiKey = params["apiKey"] as? String, let token = params["fcmToken"] as? String {
-      if let projectID =  params["projectId"] as? String, !projectID.isEmpty {
-        OmiClient.setFcmProjectId(projectID)
+  /// Serializes login / logout; a login for another user logs the previous session out
+  /// first. Never during a call.
+  private let sessionQueue = SessionQueue(isCallInProgress: {
+    // OmiKit adds the call as soon as the push arrives, before the SIP INVITE, and ends it by
+    // itself when no INVITE follows.
+    let calls = OMISIPLib.sharedInstance().callManager.getAllCalls() as? [OMICall] ?? []
+    return calls.contains { $0.callState != .disconnected }
+  }, logout: { completion in
+    OmiClient.logout { success in completion(success) }
+  })
+
+  func initWithApiKeyEndpoint(params: [String: Any], completion: @escaping (Bool) -> Void) {
+    guard let usrUuid = params["usrUuid"] as? String,
+          let fullName = params["fullName"] as? String,
+          let apiKey = params["apiKey"] as? String,
+          let token = params["fcmToken"] as? String else {
+      completion(false)
+      return
+    }
+    let projectId = params["projectId"] as? String ?? ""
+    let isVideo = (params["isVideo"] as? Bool) ?? true
+
+    sessionQueue.login(identity: SessionQueue.identity("uuid", usrUuid, apiKey, projectId), apply: {
+      // After the logout: devices/remove must still use the previous project id.
+      if !projectId.isEmpty {
+        OmiClient.setFcmProjectId(projectId)
       }
-      result = OmiClient.initWithUUID(usrUuid, fullName: fullName, apiKey: apiKey)
+      let result = OmiClient.initWithUUID(usrUuid, fullName: fullName, apiKey: apiKey)
       OmiClient.setUserPushNotificationToken(token)
-    }
-    if (result) {
-      let isVideo = (params["isVideo"] as? Bool) ?? true
-      requestPermission(isVideo: isVideo)
-    }
-    return result
+      return result
+    }, completion: { [weak self] result in
+      if result {
+        self?.requestPermission(isVideo: isVideo)
+      }
+      completion(result)
+    })
   }
-  
-  
-  func initWithUserPasswordEndpoint(params: [String: Any]) -> Bool {
-      // Validate required parameters
-      guard let userName = params["userName"] as? String,
-            let password = params["password"] as? String,
-            let realm = params["realm"] as? String,
-            let token = params["fcmToken"] as? String else {
-          print("🚨 Missing login credentials!")
-          return false
+
+  func initWithUserPasswordEndpoint(params: [String: Any], completion: @escaping (Bool) -> Void) {
+    // Validate required parameters
+    guard let userName = params["userName"] as? String,
+          let password = params["password"] as? String,
+          let realm = params["realm"] as? String,
+          let token = params["fcmToken"] as? String else {
+      print("🚨 Missing login credentials!")
+      completion(false)
+      return
+    }
+
+    // Use host as SIP proxy (matching Android behavior)
+    let host = (params["host"] as? String) ?? ""
+    let proxy = host.isEmpty ? "vh.omicrm.com" : host
+    let projectId = params["projectId"] as? String ?? ""
+    let isSkipDevices = (params["isSkipDevices"] as? Bool) ?? false
+    let isVideo = (params["isVideo"] as? Bool) ?? false
+
+    sessionQueue.login(identity: SessionQueue.identity("sip", userName, realm, proxy, projectId, "\(isSkipDevices)"), apply: {
+      // After the logout: devices/remove must still use the previous project id.
+      if !projectId.isEmpty {
+        OmiClient.setFcmProjectId(projectId)
       }
-
-      // Use host as SIP proxy (matching Android behavior)
-      let host = (params["host"] as? String) ?? ""
-      let proxy = host.isEmpty ? "vh.omicrm.com" : host
-
-      // Set FCM project ID if provided
-      if let projectID = params["projectId"] as? String, !projectID.isEmpty {
-          OmiClient.setFcmProjectId(projectID)
-      }
-
-      // Initialize OmiClient with username & password
-      let isSkipDevices = (params["isSkipDevices"] as? Bool) ?? false
       OmiClient.initWithUsername(userName, password: password, realm: realm, proxy: proxy, isSkipDevices: isSkipDevices)
-
-      // Set FCM token for push notifications
       OmiClient.setUserPushNotificationToken(token)
-
-      // Request permissions on main thread
-      let isVideo = (params["isVideo"] as? Bool) ?? false
-      if isVideo {
-        DispatchQueue.main.async { [weak self] in
-            guard let strongSelf = self else { return }
-            strongSelf.requestPermission(isVideo: isVideo)
-        }
-      }
-
       return true
+    }, completion: { [weak self] result in
+      if isVideo {
+        self?.requestPermission(isVideo: isVideo)
+      }
+      completion(result)
+    })
   }
   
   func showMissedCall() {
@@ -765,8 +781,8 @@ func startCall(_ phoneNumber: String, isVideo: Bool, completion: @escaping (_: S
     OMIVideoCallManager.shared().switchCamera()
   }
   
-  func logout() {
-    OmiClient.logout()
+  func logout(completion: ((Bool) -> Void)? = nil) {
+    sessionQueue.logout(completion: completion)
   }
   
   func getCurrentUser(completion: @escaping (([String: Any]) -> Void)) {

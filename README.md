@@ -55,14 +55,14 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 
 | Platform | SDK | Version |
 |----------|-----|---------|
-| Android | omi-sdk | 2.9.5 |
-| iOS | OmiKit | 1.12.3 (CocoaPods or Swift Package Manager) |
+| Android | omi-sdk | 2.9.10 |
+| iOS | OmiKit | 1.12.8 (included in the plugin, or Swift Package Manager) |
 
 ### Platform Requirements
 
 | | Android | iOS |
 |--|---------|-----|
-| **Min SDK** | API 24 (Android 7.0) | iOS 13.0 |
+| **Min SDK** | API 24 (Android 7.0) | iOS 15.0 (since v4.4.0; v4.3.1 and earlier: iOS 13.0) |
 | **Target SDK** | API 36 (Android 16) | — |
 | **Compile SDK** | API 36 | — |
 
@@ -85,7 +85,7 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 | Android native code | ~4.7 MB |
 | iOS native code | ~176 KB |
 
-> **Note:** These sizes are for the plugin only. The native SDKs (OmiKit/OMIKIT) are installed separately via CocoaPods/Maven and will add to the final app size.
+> **Note:** These sizes are for the plugin only. They do not include the native SDKs, which add to the final app size: `OmiKit.xcframework` (iOS) ships inside the npm package, and `omi-sdk` (Android) is downloaded from Maven.
 
 ---
 
@@ -99,9 +99,31 @@ yarn add omikit-plugin
 
 ### iOS
 
+Set the minimum iOS version to 15.0 or higher in `ios/Podfile`:
+
+```ruby
+platform :ios, '15.0'
+```
+
+If your Podfile uses `platform :ios, min_ios_version_supported`, keep that line on React Native 0.76 or
+later (it is already 15.1). On 0.74 and 0.75 it is 13.4, so replace it with the line above. Also set
+**iOS Deployment Target** to 15.0 or higher for your app target in Xcode. Then run:
+
 ```bash
 cd ios && pod install
 ```
+
+OmiKit comes with the plugin (`ios/Frameworks/OmiKit.xcframework`). It is **not** downloaded from
+CocoaPods Trunk, so:
+
+- Do not add `pod 'OmiKit'` to your Podfile. If you have that line from an older setup, remove it and
+  run `pod install` again. Otherwise the app gets two copies of OmiKit.
+- To update OmiKit, update `omikit-plugin`. `pod update OmiKit` has no effect.
+
+> **Building with Xcode 27:** iOS 27 stops an app at launch (signal 5, `EvaluateRuntimeIssueForNoSceneLifecycleAdoption`
+> in the crash log) if it was built with the iOS 27 SDK and does not use the `UIScene` life cycle. This is an
+> iOS rule for the app and does not come from this plugin; React Native apps that start from `AppDelegate` only
+> are affected. Until your app uses `UIScene`, build it with Xcode 26.
 
 #### OmiKit from Swift Package Manager (optional, RN 0.75+)
 
@@ -133,6 +155,36 @@ No extra steps — permissions are declared in the module's `AndroidManifest.xml
 
 > For **Expo** projects using prebuild / dev-client / EAS Build. Requires a custom dev client (not Expo Go) because the SDK ships native code — this is normal for any native library. If you use **React Native CLI** (bare workflow), skip this section and follow [Android Setup](#android-setup) / [iOS Setup](#ios-setup) instead.
 
+### What is supported
+
+| | Status |
+|--|--------|
+| **Development build** (`expo run:*`), **prebuild**, **EAS Build** | ✅ Supported |
+| **Expo Go** | ❌ Not possible: the SDK contains native code |
+| **EAS Update** (OTA) | ✅ For your JS only. A new `omikit-plugin` version needs a new native build |
+| **Expo SDK 52** (RN 0.76, New Architecture) | ✅ v4.4.0 built on Android and iOS, and started on a real Android device |
+| **Expo SDK 51** (RN 0.74) | Should work, not tested with v4.4.0. Set the iOS `deploymentTarget` to `15.1` ([step 3](#3-native-build-settings)) |
+| **Expo SDK 53 and later** | Not tested |
+| **Expo SDK 50 and earlier** (RN 0.73) | ❌ v4 needs React Native 0.74+ |
+| **iOS / Android minimum** | iOS 15.0 / Android 7.0 (API 24) |
+
+The JavaScript API is the same as in a bare React Native app:
+
+| Feature | Expo |
+|---------|------|
+| Login (user/password, API key), logout, device registration | ✅ |
+| Outgoing and incoming audio calls, hold, mute, DTMF, transfer, audio output | ✅ |
+| Incoming calls with the app in the background or closed | ✅ iOS: PushKit + CallKit. Android: needs Firebase |
+| Answer button on the Android notification, also from the lock screen | ✅ Handled by the plugin since v4.4.0 |
+| Missed-call notification and tap event | ✅ |
+| Video calls | ✅ With `enableVideo: true`; see [Video calls on New Architecture](#video-calls-on-new-architecture) |
+| On-premise (self-hosted) | ⚠️ iOS only. Use React Native CLI for on-premise; see [On-premise](#on-premise-self-hosted-config) |
+
+What the config plugin sets up for you at `expo prebuild`:
+
+- **iOS:** microphone/camera descriptions, background modes (`voip`, `remote-notification`, `fetch`), the push entitlement, and the CallKit/PushKit start-up.
+- **Android:** permissions, the incoming-call `intent-filter`, `MainActivity` attributes (`showWhenLocked`, `turnScreenOn`, `singleTask`), and the Maven repositories.
+
 ### 1. Install
 
 ```bash
@@ -163,7 +215,9 @@ The plugin automates **all** native setup (permissions, background modes, Push c
 }
 ```
 
-### 3. Android — Maven credentials & Kotlin version
+### 3. Native build settings
+
+**Android — Maven credentials & Kotlin version**
 
 The Android SDK (`io.omicrm.vihat:omi-sdk`) is served from **GitHub Packages (private)**, so Gradle needs credentials. The config plugin adds the repo with a credentials block that reads `OMI_USER` / `OMI_TOKEN` from the environment (or a gradle property) — set them before building:
 
@@ -183,6 +237,17 @@ Match your Kotlin version to your React Native version (RN 0.76 → `1.9.24`) vi
 ]
 ```
 
+**iOS minimum version (Expo SDK 51 and earlier only):** the plugin needs iOS 15.0. Expo SDK 52 and later already use 15.1; on older SDKs set it in the same `expo-build-properties` entry:
+
+```json
+[
+  "expo-build-properties",
+  { "ios": { "deploymentTarget": "15.1" } }
+]
+```
+
+**Xcode 27:** an app created by Expo SDK 52 does not use the `UIScene` life cycle, and iOS 27 stops such an app at launch when it was built with the iOS 27 SDK. Build with Xcode 26; on EAS Build choose an Xcode 26 image (`"ios": { "image": "..." }` in `eas.json`).
+
 ### 4. Prebuild & run
 
 ```bash
@@ -195,22 +260,26 @@ On EAS Build, no extra steps besides the secrets above — the plugin runs durin
 
 ### Plugin options
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `environment` | `'sandbox' \| 'production'` | `'production'` | OmiKit environment |
-| `enableVideo` | `boolean` | `false` | Enables camera permission, `NSCameraUsageDescription`, and video-view interop. Leave `false` for audio-only apps |
-| `userNameKey` | `string` | `'full_name'` | OmiKit userNameKey |
-| `maxCall` | `number` | `1` | Max concurrent calls |
-| `callKitImage` | `string` | `'call_image'` | iOS CallKit image asset name |
-| `typePushVoip` | `'default' \| 'callkit'` | `'default'` | VoIP push type |
-| `microphonePermission` | `string` | (generic) | iOS `NSMicrophoneUsageDescription` message |
-| `cameraPermission` | `string` | (generic) | iOS `NSCameraUsageDescription` message (video only) |
-| `apsEnvironment` | `'development' \| 'production'` | `'development'` | iOS `aps-environment` entitlement |
-| `onPremise` | `object` | — | On-premise endpoint overrides (see below) |
+| Option | Type | Default | Platform | Description |
+|--------|------|---------|----------|-------------|
+| `environment` | `'sandbox' \| 'production'` | `'production'` | iOS | Push environment. Use `sandbox` for builds signed for development, `production` for TestFlight and App Store |
+| `apsEnvironment` | `'development' \| 'production'` | `'development'` | iOS | `aps-environment` entitlement. Keep it in line with `environment` |
+| `enableVideo` | `boolean` | `false` | Both | Adds the camera permission and `NSCameraUsageDescription`. Leave `false` for audio-only apps |
+| `userNameKey` | `string` | `'full_name'` | iOS | OmiKit userNameKey |
+| `maxCall` | `number` | `1` | iOS | Max concurrent calls |
+| `callKitImage` | `string` | `'call_image'` | iOS | CallKit image asset name |
+| `microphonePermission` | `string` | (generic) | iOS | `NSMicrophoneUsageDescription` message |
+| `cameraPermission` | `string` | (generic) | iOS | `NSCameraUsageDescription` message (video only) |
+| `onPremise` | `object` | — | iOS | On-premise endpoint overrides (see below) |
+| `typePushVoip` | `'default' \| 'callkit'` | `'default'` | — | Accepted, but has no effect yet |
+
+On Android, set the notification texts and icons with `configPushNotification()` from JavaScript.
 
 ### On-premise (self-hosted) config
 
-For customers routing traffic to their own infrastructure, pass an `onPremise` object. Every field is optional — omit a field to keep the SDK default (OMI cloud). The SDK applies these **before** its first request at launch.
+For customers routing traffic to their own infrastructure, pass an `onPremise` object. `mobileSdkHost` is required; omit any other field to keep the SDK default (OMI cloud). The SDK applies these **before** its first request at launch.
+
+> **iOS only.** On Android the SDK does not read these values and keeps using the OMI cloud. For on-premise deployments, use a React Native CLI app and call `OmiClient.setOnPremiseInfo(...)` in `MainApplication.onCreate()`.
 
 ```json
 [
@@ -287,7 +356,7 @@ OmiKit's runtime init runs via native lifecycle hooks shipped in the SDK, so the
 - **iOS** — `OmikitExpoAppDelegateBridge` (an Objective-C class in the pod) registers itself as an Expo AppDelegate subscriber at load time (`+load`) and runs the OmiKit init (CallKit provider, PushKit registry, `setEnviroment`, on-premise, notification-center delegate), reading its config from the Info.plist keys the config plugin writes. On a bare React Native app (no ExpoModulesCore) it detects Expo is absent and no-ops, so your existing AppDelegate integration is untouched.
 - **Android** — Expo autolinking discovers the plugin via `expo-module.config.json` and registers `OmikitReactActivityLifecycleListener`, which forwards `onResume` / `onNewIntent` to the SDK.
 
-Verified end-to-end on real iOS and Android devices — `expo prebuild` + build + launch shows the SDK initialising automatically (`[OMI NATIVE] +load … → didFinishLaunching — init OmiKit`), and both outbound and inbound calls work.
+To check that it works, look for `[OMI NATIVE] OmikitPlugin.init` (iOS) or `addCallStateListener: listener=com.omikitplugin` (Android) in the native log after launch.
 
 ---
 
@@ -355,6 +424,8 @@ Your main Activity must handle incoming call intents from the SDK. Add the follo
 ```
 
 > **Important:** The `${applicationId}.ACTION_INCOMING_CALL` action ensures incoming calls show correctly on **lock screen** for Android 9-14. Without this, the default dialer may intercept the intent instead of your app.
+
+> **Answer button (v4.4.0+):** the plugin answers the call when the user taps **Answer** on the incoming-call notification, also when the phone has to be unlocked first. You do not need any code in `MainActivity`. Existing code that calls `OmikitPluginModule.onGetIntentFromNotification(...)` can stay; each tap answers only once.
 
 ### 3. Firebase Cloud Messaging (FCM)
 
@@ -1316,10 +1387,26 @@ await initCallWithUserPassword({
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `startServices()` | `Promise<boolean>` | Initialize SDK. **Call once** on app launch (e.g., `App.tsx` or `index.js`). Do not call multiple times |
-| `initCallWithUserPassword(data)` | `Promise<boolean>` | Login with SIP username/password |
-| `initCallWithApiKey(data)` | `Promise<boolean>` | Login with API key |
+| `initCallWithUserPassword(data)` | `Promise<boolean>` | Login with SIP username/password. Since v4.4.0: updates the device for the current user, logs out first for another user ([details](#logging-in-again)) |
+| `initCallWithApiKey(data)` | `Promise<boolean>` | Login with API key. Since v4.4.0: updates the device for the current user, logs out first for another user ([details](#logging-in-again)) |
 | `logout()` | `Promise<boolean>` | Logout and unregister SIP |
-| `logoutAndWait()` | `Promise<boolean>` | (v4.1.7+) Logout that **resolves only after** the SDK finishes the backend `devices/remove` HTTP call and clears local state. Use before an immediate re-login to avoid race conditions |
+| `logoutAndWait()` | `Promise<boolean>` | (v4.1.7+) Logout that **resolves only after** the SDK finishes the backend `devices/remove` HTTP call and clears local state. Not needed before a login: since v4.4.0 both login methods log a different user out first |
+
+#### Logging in again
+
+You can log in every time the app opens. Since v4.4.0:
+
+- **Same user:** the device record is updated (`devices/add`) without removing it first, so the device keeps receiving calls meanwhile.
+- **Do not call `logout()` before logging in the same user again.** It removes the device and makes the login slower.
+- **Another user**, or a different `realm`, `host`, `projectId`, `apiKey` or `isSkipDevices`: the previous session is logged out first, for at most 3 seconds, then the new login runs. On Android this can take about 4 seconds, because the SDK restarts its SIP stack, so show a loading state.
+
+#### Login during a call
+
+Since v4.4.0 a login never drops a call that is ringing or in progress. It is safe to log in every time the app opens, including when an incoming call opened it:
+
+- **Same user as the current session:** the promise resolves `true` at once, and the login is applied again after the call ends.
+- **Another user, or the first login after updating the plugin:** the promise stays pending until the call ends, then the login runs. Do not block your call screen on it.
+- **`logout()` / `logoutAndWait()` while a login is waiting:** the login is cancelled. `initCallWithApiKey` resolves `false`; `initCallWithUserPassword` rejects.
 
 ### Call Control
 
@@ -1509,7 +1596,6 @@ import {
   needsReLogin,
   findSipNumberByDeviceId,
   getDeviceId,
-  logoutAndWait,
 } from 'omikit-plugin';
 
 
@@ -1518,8 +1604,8 @@ const devices = await getOmiDevices();
 const myDeviceId = await getDeviceId();
 const boundSip = findSipNumberByDeviceId(devices, myDeviceId ?? '');
 if (boundSip !== expectedUsername) {
-  await logoutAndWait();
-  // Then re-login with correct credentials
+  // Log in again with the correct credentials.
+  // initCallWithUserPassword() registers the device again.
 }
 ```
 

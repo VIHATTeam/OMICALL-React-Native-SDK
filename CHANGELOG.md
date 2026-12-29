@@ -2,6 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.4.0 [29/12/2026]
+
+### Change — login updates the device for the same user, logs out first for another user
+
+**Files:** `ios/CallProcess/SessionQueue.swift` (new), `ios/CallProcess/CallManager.swift`, `ios/Library/OmikitPlugin.swift`, `android/src/main/java/com/omikitplugin/OmikitPluginModule.kt`
+
+No change to the JS parameters or return types of `initCallWithUserPassword` / `initCallWithApiKey`.
+
+- **[CHANGE] Logging in again with the same user no longer removes the device first, on both platforms.** It only sends `devices/add`, which updates the record. Android used to send `devices/remove` before every login, so calls made between the two requests were lost, and a slow remove could delete the new record.
+- **[CHANGE] Logging in with another user logs the previous one out first**, on iOS as on Android. A different `realm`, `host`, `projectId`, `apiKey` or `isSkipDevices` counts as another user, and so does the first login after updating the plugin. The promise resolves after the new login is applied. If the logout takes more than 3 seconds, the login goes ahead.
+  - If a slow logout ends after the new login, OmiKit 1.12.7 keeps the new login and registers the device again.
+  - `logout()`, `logoutAndWait()` and the two login methods run one at a time, in the order they were called.
+- **[FIX] A login no longer drops a call, on both platforms.** Logging in while a call was ringing or in progress logged out first and could end that call.
+  - Same user as the current session: the promise resolves `true` at once, and the login is applied again after the call.
+  - Another user, or the first login after updating the plugin: the login waits for the call to end, and so does the promise.
+  - A `logout()` made meanwhile cancels the waiting login: `initCallWithApiKey` resolves `false`, `initCallWithUserPassword` rejects (Android: `ERROR_INITIALIZATION_CANCELLED`, iOS: `INIT_FAILED`).
+- **[FIX] iOS: login no longer blocks the main thread.** OmiKit's login waits for its HTTP requests (up to 30 seconds each on a bad network), and the plugin ran it on the main thread. During that time the UI froze and an incoming-call push could not be handled. The login now runs in the background.
+- **[FIX] Android: overlapping logins no longer mix.** `initCallWithUserPassword` did not use the lock that `initCallWithApiKey` used, and the lock was lost on a JS reload. A second login now waits for the first one to finish.
+- **[FIX] Android: the 3-second logout limit now works.** The SDK could hold the login for up to 5 seconds while the SIP service stopped. A login with no previous session no longer waits 3 seconds for nothing.
+- **[FIX] Android: the "Answer" button of the incoming-call notification now always answers.** The button opens the app, and the app's `MainActivity` had to pass that intent to the plugin. On the New Architecture the usual code for this found no React context, so the tap was lost, for example when the phone was locked and had to be unlocked first. The plugin now handles the intent itself; no app code is needed, and existing `MainActivity` code can stay.
+- **[FIX] Android: a login or logout right after the app opened no longer crashes the app.** The SDK registers by itself at app start, and a logout while its SIP stack was still starting crashed in native code (`SipService.unregisterAccounts`, SIGSEGV). Every login used to log out first, so apps that log in at launch were exposed. The plugin now waits for the SDK to finish starting before it logs out.
+- **[FIX] Android: login no longer hangs or fails when the SDK registers at the same time.** `omi-sdk` drops a registration result that repeats the previous one within 1 second, so a login made just after the app opened could wait 45 seconds for nothing. It could also report the 503 timeout of an earlier login. The plugin now reads every SIP registration result itself.
+- **[FIX] Android: the login promise always settles, once.** If the SDK never reports a registration result, `initCallWithUserPassword` rejects with `ERROR_INITIALIZATION_TIMEOUT` and `initCallWithApiKey` resolves `false` after 45 seconds.
+- **[FIX] Android: switching users no longer risks losing the new device record.** `omi-sdk` 2.9.10 sends `devices/remove` in the background, so the server could handle it after the `devices/add` of the new login. The plugin now sends `devices/add` once more after the new login is registered.
+
+### Upgrade — native SDK
+
+No public API change on either platform.
+
+- **[BREAKING] iOS: the minimum version is now iOS 15.0** (was 13.0), required by OmiKit since 1.12.7. Set `platform :ios, '15.0'` or higher in the Podfile and the same iOS Deployment Target in the app. Apps that must support iOS 13 or 14 stay on 4.3.1.
+- **[UPGRADE] iOS `OmiKit 1.12.5 → 1.12.8`.** OmiKit ships inside the plugin and is not taken from CocoaPods Trunk: remove any `pod 'OmiKit'` line from your Podfile.
+  - Fix: an incoming call from a push no longer stays on "connecting" after it is answered, when the push arrives while the SDK is starting or just after the previous call.
+  - Fix: a login right after a logout no longer loses the new account or its push registration.
+  - Fix: after a reboot and before the first unlock, a logged-in phone no longer removes its own push token.
+  - Fix: a video call made just after an audio call now has video. Remote video freezes are shorter.
+  - `device_id` is now kept in the Keychain, so reinstalling the app updates the same device record. Upgrading keeps the current `device_id`.
+  - A failed `devices/add` is retried in the background, up to 5 times over about 8 minutes. One login no longer sends the same request several times.
+  - Fix: the SDK log file no longer loses lines or mixes up their order.
+  - Fix: when an answered call has no audio because the sound device did not open, the SDK opens it again about 4 seconds after the call connects.
+  - Login and API requests no longer wait 2–8 seconds before being sent (`getOmiDevices` measured at 0.05 s instead of 12.85 s).
+  - SIP authentication values, media encryption keys, tokens and passwords are masked in logs. Release builds print only warnings and errors to the device console.
+- **[UPGRADE] Android `omi-sdk 2.9.9 → 2.9.10`.**
+  - Fixes: a push that arrives after the call was answered no longer rings or shows the incoming call screen again; the incoming call screen opened from the notification no longer misses the number or shows the previous caller.
+  - Customer information and SIP authentication values are masked in logs.
+
+## 4.3.1 [21/11/2026]
+
+### Upgrade — native SDK
+
+No public API change on either platform; no plugin or app code change required.
+
+- **[UPGRADE] Android `omi-sdk 2.9.5 → 2.9.9`.**
+  - Fixes: native crash when the TCP connection to the PBX fails; ANRs on answer / DNS lookup / service stop; incoming calls lost when they hit a stopping SIP stack (ghost ringing, answer does nothing); on Android 15+ the incoming call screen not showing while the app is in the background; double ringtone.
+  - Connecting to the PBX no longer stalls ~38 s when the network blocks STUN.
+  - Call log upload: an outgoing call no longer sends an empty `refId` (the log server rejected it with `invalidParams`), and a rejected upload is now reported as a failure instead of "sent successfully".
+  - The telephony hardware feature is no longer required.
+- **[UPGRADE] iOS `OmiKit 1.12.3 → 1.12.5`.**
+  - Clearer push log entries; the full VoIP push payload is no longer printed to the console; the SDK log file is excluded from iCloud and computer backups.
+  - Behaviour change, only for apps that call `[OmiClient setIsPartialPhoneNumber:YES]` natively (the plugin does not expose it): incoming calls now store the masked number as the CallKit handle, so iPhone Recents no longer leaks the real number. Calling back from Recents then dials the masked number, and iOS no longer matches the call to a saved contact. Calls with masking off are unchanged.
+
 ## 4.3.0 [04/11/2026]
 
 ### Upgrade — native SDK

@@ -92,6 +92,10 @@ export function getInitialCall(): Promise<any> {
 
 /**
  * Login into OMICALL with a username and password.
+ * For the user already logged in it only updates the device; for another user it logs the
+ * previous session out first.
+ * During a call: for the current user it resolves at once and updates after the call; for
+ * another user it waits for the call to end.
  * @param {any} data - User credentials for initialization.
  * @returns {Promise<boolean>} A promise that resolves to `true` if initialization is successful.
  */
@@ -101,6 +105,10 @@ export function initCallWithUserPassword(data: any): Promise<boolean> {
 
 /**
  * Login into OMICALL with using an API key.
+ * For the user already logged in it only updates the device; for another user it logs the
+ * previous session out first.
+ * During a call: for the current user it resolves at once and updates after the call; for
+ * another user it waits for the call to end.
  * @param {any} data - API key and related data.
  * @returns {Promise<boolean>} A promise that resolves to `true` if initialization is successful.
  */
@@ -258,9 +266,8 @@ export function toggleOmiVideo(): Promise<boolean> {
  * HTTP `devices/remove` request or the local SIP state reset. Safe to use
  * when you don't need to log in again immediately.
  *
- * If you plan to call {@link initCallWithUserPassword} or
- * {@link initCallWithApiKey} right after, use {@link logoutAndWait} instead
- * to avoid a race between devices/remove and devices/add.
+ * No need to call this before {@link initCallWithUserPassword} or
+ * {@link initCallWithApiKey}: both log a different user out first.
  *
  * @returns {Promise<boolean>} A promise that resolves to `true` if logout is successful.
  */
@@ -274,16 +281,15 @@ export function logout(): Promise<boolean> {
  * Uses the SDK's native completion callback (iOS `logoutWithCompletion:`,
  * Android `OmiClient.logout(onCompleted)`) and only resolves once BOTH the
  * HTTP `devices/remove` round-trip AND the local SIP state reset have fired.
- * Use this whenever you plan to re-login immediately.
+ * Not needed before a login: the login methods log a different user out first.
  *
  * @returns {Promise<boolean>} Resolves with the backend success flag. Even
  *   when the backend call fails (network error, timeout) the local state has
  *   still been cleaned up — you can safely proceed to re-login.
  *
  * @example
- * // Switch extensions cleanly
  * await logoutAndWait();
- * await initCallWithUserPassword(newCredentials);
+ * navigation.replace('Login');
  */
 export function logoutAndWait(): Promise<boolean> {
   return OmikitPlugin.logoutAndWait();
