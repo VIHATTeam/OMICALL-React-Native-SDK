@@ -155,6 +155,36 @@ No extra steps — permissions are declared in the module's `AndroidManifest.xml
 
 > For **Expo** projects using prebuild / dev-client / EAS Build. Requires a custom dev client (not Expo Go) because the SDK ships native code — this is normal for any native library. If you use **React Native CLI** (bare workflow), skip this section and follow [Android Setup](#android-setup) / [iOS Setup](#ios-setup) instead.
 
+### What is supported
+
+| | Status |
+|--|--------|
+| **Development build** (`expo run:*`), **prebuild**, **EAS Build** | ✅ Supported |
+| **Expo Go** | ❌ Not possible: the SDK contains native code |
+| **EAS Update** (OTA) | ✅ For your JS only. A new `omikit-plugin` version needs a new native build |
+| **Expo SDK 52** (RN 0.76, New Architecture) | ✅ v4.4.0 built on Android and iOS, and started on a real Android device |
+| **Expo SDK 51** (RN 0.74) | Should work, not tested with v4.4.0. Set the iOS `deploymentTarget` to `15.1` ([step 3](#3-native-build-settings)) |
+| **Expo SDK 53 and later** | Not tested |
+| **Expo SDK 50 and earlier** (RN 0.73) | ❌ v4 needs React Native 0.74+ |
+| **iOS / Android minimum** | iOS 15.0 / Android 7.0 (API 24) |
+
+The JavaScript API is the same as in a bare React Native app:
+
+| Feature | Expo |
+|---------|------|
+| Login (user/password, API key), logout, device registration | ✅ |
+| Outgoing and incoming audio calls, hold, mute, DTMF, transfer, audio output | ✅ |
+| Incoming calls with the app in the background or closed | ✅ iOS: PushKit + CallKit. Android: needs Firebase |
+| Answer button on the Android notification, also from the lock screen | ✅ Handled by the plugin since v4.4.0 |
+| Missed-call notification and tap event | ✅ |
+| Video calls | ✅ With `enableVideo: true`; see [Video calls on New Architecture](#video-calls-on-new-architecture) |
+| On-premise (self-hosted) | ⚠️ iOS only. Use React Native CLI for on-premise; see [On-premise](#on-premise-self-hosted-config) |
+
+What the config plugin sets up for you at `expo prebuild`:
+
+- **iOS:** microphone/camera descriptions, background modes (`voip`, `remote-notification`, `fetch`), the push entitlement, and the CallKit/PushKit start-up.
+- **Android:** permissions, the incoming-call `intent-filter`, `MainActivity` attributes (`showWhenLocked`, `turnScreenOn`, `singleTask`), and the Maven repositories.
+
 ### 1. Install
 
 ```bash
@@ -185,7 +215,9 @@ The plugin automates **all** native setup (permissions, background modes, Push c
 }
 ```
 
-### 3. Android — Maven credentials & Kotlin version
+### 3. Native build settings
+
+**Android — Maven credentials & Kotlin version**
 
 The Android SDK (`io.omicrm.vihat:omi-sdk`) is served from **GitHub Packages (private)**, so Gradle needs credentials. The config plugin adds the repo with a credentials block that reads `OMI_USER` / `OMI_TOKEN` from the environment (or a gradle property) — set them before building:
 
@@ -214,6 +246,8 @@ Match your Kotlin version to your React Native version (RN 0.76 → `1.9.24`) vi
 ]
 ```
 
+**Xcode 27:** an app created by Expo SDK 52 does not use the `UIScene` life cycle, and iOS 27 stops such an app at launch when it was built with the iOS 27 SDK. Build with Xcode 26; on EAS Build choose an Xcode 26 image (`"ios": { "image": "..." }` in `eas.json`).
+
 ### 4. Prebuild & run
 
 ```bash
@@ -226,22 +260,26 @@ On EAS Build, no extra steps besides the secrets above — the plugin runs durin
 
 ### Plugin options
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `environment` | `'sandbox' \| 'production'` | `'production'` | OmiKit environment |
-| `enableVideo` | `boolean` | `false` | Enables camera permission, `NSCameraUsageDescription`, and video-view interop. Leave `false` for audio-only apps |
-| `userNameKey` | `string` | `'full_name'` | OmiKit userNameKey |
-| `maxCall` | `number` | `1` | Max concurrent calls |
-| `callKitImage` | `string` | `'call_image'` | iOS CallKit image asset name |
-| `typePushVoip` | `'default' \| 'callkit'` | `'default'` | VoIP push type |
-| `microphonePermission` | `string` | (generic) | iOS `NSMicrophoneUsageDescription` message |
-| `cameraPermission` | `string` | (generic) | iOS `NSCameraUsageDescription` message (video only) |
-| `apsEnvironment` | `'development' \| 'production'` | `'development'` | iOS `aps-environment` entitlement |
-| `onPremise` | `object` | — | On-premise endpoint overrides (see below) |
+| Option | Type | Default | Platform | Description |
+|--------|------|---------|----------|-------------|
+| `environment` | `'sandbox' \| 'production'` | `'production'` | iOS | Push environment. Use `sandbox` for builds signed for development, `production` for TestFlight and App Store |
+| `apsEnvironment` | `'development' \| 'production'` | `'development'` | iOS | `aps-environment` entitlement. Keep it in line with `environment` |
+| `enableVideo` | `boolean` | `false` | Both | Adds the camera permission and `NSCameraUsageDescription`. Leave `false` for audio-only apps |
+| `userNameKey` | `string` | `'full_name'` | iOS | OmiKit userNameKey |
+| `maxCall` | `number` | `1` | iOS | Max concurrent calls |
+| `callKitImage` | `string` | `'call_image'` | iOS | CallKit image asset name |
+| `microphonePermission` | `string` | (generic) | iOS | `NSMicrophoneUsageDescription` message |
+| `cameraPermission` | `string` | (generic) | iOS | `NSCameraUsageDescription` message (video only) |
+| `onPremise` | `object` | — | iOS | On-premise endpoint overrides (see below) |
+| `typePushVoip` | `'default' \| 'callkit'` | `'default'` | — | Accepted, but has no effect yet |
+
+On Android, set the notification texts and icons with `configPushNotification()` from JavaScript.
 
 ### On-premise (self-hosted) config
 
-For customers routing traffic to their own infrastructure, pass an `onPremise` object. Every field is optional — omit a field to keep the SDK default (OMI cloud). The SDK applies these **before** its first request at launch.
+For customers routing traffic to their own infrastructure, pass an `onPremise` object. `mobileSdkHost` is required; omit any other field to keep the SDK default (OMI cloud). The SDK applies these **before** its first request at launch.
+
+> **iOS only.** On Android the SDK does not read these values and keeps using the OMI cloud. For on-premise deployments, use a React Native CLI app and call `OmiClient.setOnPremiseInfo(...)` in `MainApplication.onCreate()`.
 
 ```json
 [
@@ -318,7 +356,7 @@ OmiKit's runtime init runs via native lifecycle hooks shipped in the SDK, so the
 - **iOS** — `OmikitExpoAppDelegateBridge` (an Objective-C class in the pod) registers itself as an Expo AppDelegate subscriber at load time (`+load`) and runs the OmiKit init (CallKit provider, PushKit registry, `setEnviroment`, on-premise, notification-center delegate), reading its config from the Info.plist keys the config plugin writes. On a bare React Native app (no ExpoModulesCore) it detects Expo is absent and no-ops, so your existing AppDelegate integration is untouched.
 - **Android** — Expo autolinking discovers the plugin via `expo-module.config.json` and registers `OmikitReactActivityLifecycleListener`, which forwards `onResume` / `onNewIntent` to the SDK.
 
-Verified end-to-end on real iOS and Android devices — `expo prebuild` + build + launch shows the SDK initialising automatically (`[OMI NATIVE] +load … → didFinishLaunching — init OmiKit`), and both outbound and inbound calls work.
+To check that it works, look for `[OMI NATIVE] OmikitPlugin.init` (iOS) or `addCallStateListener: listener=com.omikitplugin` (Android) in the native log after launch.
 
 ---
 
