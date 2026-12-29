@@ -2,8 +2,8 @@
 #
 # Release script for omikit-plugin.
 #
-# Usage:  ./build.sh <version>        # e.g. ./build.sh 4.2.0
-#         SKIP_EXAMPLES=1 ./build.sh <version>   # tag + publish only
+# Usage:  ./scripts/release.sh <version>        # e.g. ./scripts/release.sh 4.2.0
+#         SKIP_EXAMPLES=1 ./scripts/release.sh <version>   # tag + publish only
 #
 # Before tagging + publishing it verifies BOTH integration paths still build:
 #   1. React Native CLI  → example/          (bare workflow)
@@ -18,11 +18,11 @@ set -euo pipefail
 
 VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
-  echo "❌ Usage: ./build.sh <version>   (e.g. ./build.sh 4.2.0)"
+  echo "❌ Usage: ./scripts/release.sh <version>   (e.g. ./scripts/release.sh 4.2.0)"
   exit 1
 fi
 
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 step() { echo ""; echo "▶ $1"; }
