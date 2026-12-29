@@ -2348,15 +2348,10 @@ if (initialCall) {
 
 ## Documentation
 
-Full documentation in [`./docs/`](./docs/):
+More documentation in [`./docs/`](./docs/):
 
 - [API Integration Guide (App-to-App)](./docs/api-integration-guide.md)
 - [Known Issues & Limitations](./docs/known-issues.md)
-- [Project Overview & PDR](./docs/project-overview-pdr.md)
-- [Codebase Summary](./docs/codebase-summary.md)
-- [System Architecture](./docs/system-architecture.md)
-- [Code Standards](./docs/code-standards.md)
-- [Roadmap](./docs/project-roadmap.md)
 
 ## License
 

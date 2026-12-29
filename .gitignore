@@ -118,3 +118,7 @@ SOLUTION_SUMMARY.md
 TECHNICAL_REFERENCE_*.md
 VIDEO_OVERLAY_*.md
 *_MANIFEST.txt
+
+# Example app: Firebase config and release key, supply your own (see example/README.md)
+/example/android/app/google-services.json
+/example/android/app/sample.keystore
