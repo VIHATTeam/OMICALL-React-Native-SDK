@@ -20,6 +20,7 @@
     "expo-module.config.json",
     "!lib/typescript/example",
     "!ios/build",
+    "!ios/**/xcuserdata",
     "!android/build",
     "!android/gradle",
     "!android/gradlew",

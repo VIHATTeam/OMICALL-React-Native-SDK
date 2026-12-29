@@ -387,6 +387,8 @@ Your main Activity must handle incoming call intents from the SDK. Add the follo
 
 > **Important:** The `${applicationId}.ACTION_INCOMING_CALL` action ensures incoming calls show correctly on **lock screen** for Android 9-14. Without this, the default dialer may intercept the intent instead of your app.
 
+> **Answer button (v4.4.0+):** the plugin answers the call when the user taps **Answer** on the incoming-call notification, also when the phone has to be unlocked first. You do not need any code in `MainActivity`. Existing code that calls `OmikitPluginModule.onGetIntentFromNotification(...)` can stay; each tap answers only once.
+
 ### 3. Firebase Cloud Messaging (FCM)
 
 
@@ -1357,7 +1359,8 @@ await initCallWithUserPassword({
 You can log in every time the app opens. Since v4.4.0:
 
 - **Same user:** the device record is updated (`devices/add`) without removing it first, so the device keeps receiving calls meanwhile.
-- **Another user**, or a different `realm`, `host`, `projectId`, `apiKey` or `isSkipDevices`: the previous session is logged out first, for at most 3 seconds, then the new login runs.
+- **Do not call `logout()` before logging in the same user again.** It removes the device and makes the login slower.
+- **Another user**, or a different `realm`, `host`, `projectId`, `apiKey` or `isSkipDevices`: the previous session is logged out first, for at most 3 seconds, then the new login runs. On Android this can take about 4 seconds, because the SDK restarts its SIP stack, so show a loading state.
 
 #### Login during a call
 
