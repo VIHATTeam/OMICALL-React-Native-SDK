@@ -2,12 +2,16 @@ package com.omikitplugin
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import kotlin.concurrent.thread
@@ -20,24 +24,39 @@ import com.facebook.react.modules.core.RCTNativeAppEventEmitter
 import com.omikitplugin.constants.*
 import com.omikitplugin.state.CallState
 import com.omikitplugin.utils.OmiKitUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import net.gotev.sipservice.BroadcastEventEmitter
+import net.gotev.sipservice.SipService
+import net.gotev.sipservice.SipServiceConstants as SipConstants
 import vn.vihat.omicall.omisdk.OmiAccountListener
 import vn.vihat.omicall.omisdk.OmiClient
 import vn.vihat.omicall.omisdk.OmiListener
+import vn.vihat.omicall.omisdk.receiver.FirebaseMessageReceiver
 import vn.vihat.omicall.omisdk.service.NotificationService
 import vn.vihat.omicall.omisdk.service.NotificationService.Companion.uuid
 import vn.vihat.omicall.omisdk.utils.OmiSDKUtils
 import vn.vihat.omicall.omisdk.utils.OmiStartCallStatus
 import vn.vihat.omicall.omisdk.utils.SipServiceConstants
 import vn.vihat.omicall.omisdk.utils.Utils
+import java.security.MessageDigest
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * OmiSDK Registration Status Mapping
@@ -133,9 +152,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
   private val callCooldownMs: Long = 2000 // 2 seconds cooldown between calls
   private val callStateLock = Any()
   
-  // Mutex for thread-safe OmiClient operations
-  private val omiClientMutex = Mutex()
-
   override fun getName(): String {
     return NAME
   }
@@ -381,6 +397,10 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     sendEvent(SWITCHBOARD_ANSWER, map)
   }
 
+  override fun onUpdatedPushToken(isSuccess: Boolean) {
+    deviceAddResults.tryEmit(isSuccess)
+  }
+
   override fun onRegisterCompleted(statusCode: Int) {
     if (statusCode != 200) {
       val normalizedStatusCode = if (statusCode == 403) 853 else statusCode
@@ -460,6 +480,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       val ctx = reactApplicationContext?.applicationContext ?: reactApplicationContext!!
       val client = OmiClient.getInstance(ctx)
       client.addCallStateListener(this)
+      listenForRegistrationResults(ctx.applicationContext)
       client.addCallStateListener(autoUnregisterListener)
       client.setDebug(false)
     }
@@ -695,6 +716,215 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     }
   }
 
+  /// Clears the previous session so the next register always applies the new credentials.
+  /// Call with [omiClientMutex] held. Never throws: register must go on after a failed or
+  /// slow logout.
+  ///
+  /// The callback only opts into the SDK's wait for the SIP stack to stop. `logout` is a suspend
+  /// function, so its return is the signal: with no session it returns without calling back.
+  private suspend fun logoutBeforeInit() {
+    try {
+      awaitSdkStartup()
+      withTimeoutOrNull(LOGOUT_TIMEOUT_MS) {
+        OmiClient.getInstance(reactApplicationContext!!).logout { }
+      } ?: Log.w("OmikitPlugin", "Logout before init timed out, registering anyway")
+    } catch (e: Exception) {
+      Log.w("OmikitPlugin", "Cleanup warning (expected): ${e.message}")
+    }
+  }
+
+  /// True from the moment an incoming-call push arrives until the call ends, and for outgoing calls.
+  private fun isCallInProgress(): Boolean = try {
+    OmiClient.getInstance(reactApplicationContext!!).getActiveCalls().isNotEmpty() ||
+      // The push arrived but the SIP call did not yet. The SDK can leave this flag on when the
+      // caller hangs up early, so it only counts for a short time after the push.
+      (OmiClient.isWaitingAcceptOrDeclineCall &&
+        SystemClock.elapsedRealtime() - FirebaseMessageReceiver.callShowT0 < INCOMING_PUSH_WINDOW_MS)
+  } catch (e: Exception) {
+    Log.w("OmikitPlugin", "Cannot read the call state: ${e.message}")
+    false
+  }
+
+  /// User of the current session. Persisted: the app can be started by an incoming call.
+  private var loggedInIdentity: String?
+    get() = loginPrefs().getString("loginIdentity", null)
+    set(value) = loginPrefs().edit().putString("loginIdentity", value).apply()
+
+  /// Hash of everything that decides which device record belongs to the session. Leave out what
+  /// devices/add only updates (push token, password).
+  private fun identityOf(vararg parts: String?): String =
+    MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\n").toByteArray())
+      .joinToString("") { "%02x".format(it) }
+
+  private fun loginPrefs() =
+    reactApplicationContext!!.getSharedPreferences("omikitplugin", Context.MODE_PRIVATE)
+
+  /// omi-sdk registers by itself when the app opens. A logout while its SIP stack is still starting
+  /// crashes the app (SIGSEGV in SipService.unregisterAccounts), so let that finish first.
+  private suspend fun awaitSdkStartup() {
+    val client = OmiClient.getInstance(reactApplicationContext!!)
+    withTimeoutOrNull(SDK_STARTUP_TIMEOUT_MS) {
+      while ((SipService.isRunning || client.isRegistering) && !SipService.isPjsipReady()) delay(SDK_STARTUP_POLL_MS)
+      // The stack is up; its first REGISTER is normally answered within a few hundred ms.
+      withTimeoutOrNull(FIRST_REGISTER_TIMEOUT_MS) {
+        while (client.isRegistering) delay(SDK_STARTUP_POLL_MS)
+      }
+    } ?: Log.w("OmikitPlugin", "The SIP stack is still starting, logging out anyway")
+  }
+
+  /// omi-sdk sends the logout's devices/remove in the background and does not say when it ends, so
+  /// the server may handle it after the devices/add of the new login and delete the new record.
+  /// Registering takes a few seconds, so an add sent now comes after that remove. The server
+  /// overwrites the record of the same device, so a repeated add changes nothing.
+  private suspend fun addDeviceAgain(addDevice: suspend () -> Unit) {
+    try {
+      withTimeoutOrNull(ADD_DEVICE_TIMEOUT_MS) { addDevice() }
+        ?: Log.w("OmikitPlugin", "Repeated devices/add did not finish in time")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w("OmikitPlugin", "Repeated devices/add failed: ${e.message}")
+    }
+  }
+
+  /// Registers with [start] and returns the SIP status (200 = success), or null on timeout.
+  ///
+  /// The callback of omi-sdk alone is not reliable: it drops a result that repeats the previous one
+  /// within 1 second (the SDK registers by itself when the app opens), and it can report the 503
+  /// timeout of an earlier login. [registrationResults] has every result with its account.
+  private suspend fun awaitRegistration(
+    accountId: String,
+    start: (callback: (success: Boolean, statusCode: Int) -> Unit) -> Unit
+  ): Int? = coroutineScope {
+    val registered = CompletableDeferred<Int>()
+    val scope = this
+    launch(start = CoroutineStart.UNDISPATCHED) {
+      registrationResults.collect { (account, code) -> if (account == accountId) registered.complete(code) }
+    }
+    start { success, statusCode ->
+      when {
+        success -> registered.complete(200)
+        statusCode == 503 -> scope.launch {
+          delay(LATE_RESULT_MS)
+          registered.complete(503)
+        }
+        else -> registered.complete(statusCode)
+      }
+    }
+    val status = withTimeoutOrNull(REGISTER_TIMEOUT_MS) { registered.await() }
+    coroutineContext.cancelChildren()
+    status
+  }
+
+  /// Same as [awaitRegistration] for the API key login, where the SIP account is not known
+  /// beforehand. [login] first asks the server for the account, then registers and sends
+  /// devices/add, so a registration result only counts once that add was answered.
+  private suspend fun awaitApiKeyRegistration(login: suspend () -> Boolean): Boolean = coroutineScope {
+    val finished = CompletableDeferred<Boolean>()
+    val codes = AtomicInteger(0)
+    val lastEventAt = AtomicLong(0)
+    val isDeviceAdded = AtomicBoolean(false)
+    launch(start = CoroutineStart.UNDISPATCHED) {
+      registrationResults.collect { (_, code) ->
+        codes.set(code)
+        lastEventAt.set(SystemClock.elapsedRealtime())
+      }
+    }
+    launch(start = CoroutineStart.UNDISPATCHED) {
+      deviceAddResults.collect {
+        isDeviceAdded.set(true)
+        lastEventAt.set(SystemClock.elapsedRealtime())
+      }
+    }
+    launch {
+      // The SDK dropped the result: registered and added, but [login] does not return.
+      while (true) {
+        delay(CALL_POLL_MS)
+        if (isDeviceAdded.get() && codes.get() == 200 &&
+          SystemClock.elapsedRealtime() - lastEventAt.get() > DROPPED_RESULT_MS) finished.complete(true)
+      }
+    }
+    launch {
+      val success = login()
+      if (!success && isDeviceAdded.get() && codes.get() == 0) delay(LATE_RESULT_MS)
+      finished.complete(success || (isDeviceAdded.get() && codes.get() == 200))
+    }
+    val success = withTimeoutOrNull(REGISTER_TIMEOUT_MS) { finished.await() } ?: false
+    coroutineContext.cancelChildren()
+    success
+  }
+
+  /// Runs [register], one login at a time. Logs out first unless [identity] is already logged
+  /// in. Never runs during a call, because that could drop the call: waits for the call to end.
+  ///
+  /// Throws [LoginCancelledException] if [isCancelled] turns true while waiting.
+  private suspend fun <T> loginWhenIdle(
+    identity: String,
+    isSuccess: (T) -> Boolean,
+    isCancelled: () -> Boolean,
+    addDevice: (suspend () -> Unit)?,
+    register: suspend () -> T
+  ): T {
+    while (true) {
+      while (isCallInProgress()) {
+        if (isCancelled()) throw LoginCancelledException()
+        delay(CALL_POLL_MS)
+      }
+      omiClientMutex.withLock {
+        if (isCancelled()) throw LoginCancelledException()
+        // A call may have started while another login held the lock.
+        if (!isCallInProgress()) {
+          // Same user: only register again, which updates the device record. Removing it first
+          // would leave the device without a record, and so without pushes, until the add is done.
+          val isSameUser = loggedInIdentity == identity
+          // Stays null after a failure, so the next login starts from a clean session.
+          loggedInIdentity = null
+          if (!isSameUser) logoutBeforeInit()
+          val result = register()
+          if (isSuccess(result) && !isCancelled()) {
+            loggedInIdentity = identity
+            if (!isSameUser && addDevice != null) addDeviceAgain(addDevice)
+          }
+          return result
+        }
+      }
+    }
+  }
+
+  /// If a call is in progress and [identity] is already logged in, returns true at once and
+  /// applies the login again after the call. An app opened by an incoming call usually awaits
+  /// the login before it shows the call screen, so it must not wait for the call to end.
+  private fun <T> refreshLoginAfterCall(
+    identity: String,
+    isSuccess: (T) -> Boolean,
+    addDevice: (suspend () -> Unit)?,
+    register: suspend () -> T
+  ): Boolean {
+    if (!isCallInProgress() || loggedInIdentity != identity) return false
+    // Only the newest repeat of this login is worth applying after the call.
+    val refresh = refreshCount.incrementAndGet()
+    val logouts = logoutCount.get()
+    mainScope.launch(Dispatchers.Default) {
+      try {
+        val result = loginWhenIdle(identity, isSuccess, { refreshCount.get() != refresh || logoutCount.get() != logouts }, addDevice, register)
+        if (!isSuccess(result)) Log.w("OmikitPlugin", "Login after the call failed: $result")
+      } catch (e: LoginCancelledException) {
+        Log.d("OmikitPlugin", "Login after the call was replaced by a newer login or a logout")
+      } catch (e: Exception) {
+        Log.w("OmikitPlugin", "Login after the call failed: ${e.message}")
+      }
+    }
+    return true
+  }
+
+  /// Call before an explicit logout: drops the logins that still wait for a call to end.
+  private fun onExplicitLogout() {
+    logoutCount.incrementAndGet()
+    loggedInIdentity = null
+  }
+
+  private class LoginCancelledException : Exception("Logged out before the login could start")
+
   @ReactMethod
   fun initCallWithUserPassword(data: ReadableMap, promise: Promise) {
     mainScope.launch {
@@ -717,36 +947,44 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
 
       withContext(Dispatchers.Default) {
         try {
-          // Cleanup before register using logout callback
-          try {
-            val logoutComplete = kotlinx.coroutines.CompletableDeferred<Unit>()
-            OmiClient.getInstance(reactApplicationContext!!).logout {
-              logoutComplete.complete(Unit)
+          val identity = identityOf("sip", userName, realm, host, projectId, isSkipDevices.toString())
+          val isSuccess = { status: Int? -> status == 200 }
+          // Status code of the registration (200 = success), null if the SDK never reported one.
+          val register: suspend () -> Int? = {
+            awaitRegistration("sip:$userName@$realm") { callback ->
+              OmiClient.getInstance(reactApplicationContext!!).silentRegister(
+                userName = userName ?: "",
+                password = password ?: "",
+                realm = realm ?: "",
+                isVideo = isVideo ?: true,
+                firebaseToken = firebaseToken ?: "",
+                host = host,
+                projectId = projectId,
+                isSkipDevices = isSkipDevices
+              ) { success, statusCode, _ -> callback(success, statusCode) }
             }
-            // Wait for logout callback with timeout
-            kotlinx.coroutines.withTimeoutOrNull(3000) { logoutComplete.await() }
-          } catch (e: Exception) {
-            Log.w("OmikitPlugin", "Cleanup warning (expected): ${e.message}")
           }
 
-          OmiClient.getInstance(reactApplicationContext!!).silentRegister(
-            userName = userName ?: "",
-            password = password ?: "",
-            realm = realm ?: "",
-            isVideo = isVideo ?: true,
-            firebaseToken = firebaseToken ?: "",
-            host = host,
-            projectId = projectId,
-            isSkipDevices = isSkipDevices
-          ) { success, statusCode, message ->
-            if (success || statusCode == 200) {
-              promise.resolve(true)
-            } else {
-              val (errorCode, errorMessage) = OmiRegistrationStatus.getError(statusCode)
-              promise.reject(errorCode, "$errorMessage (Status: $statusCode)")
+          val logouts = logoutCount.get()
+          val addDevice: (suspend () -> Unit)? = if (isSkipDevices) null else {
+            { OmiClient.getInstance(reactApplicationContext!!).updatePushToken(firebaseToken ?: "", projectId) }
+          }
+          if (refreshLoginAfterCall(identity, isSuccess, addDevice, register)) {
+            promise.resolve(true)
+            return@withContext
+          }
+          val status = loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, addDevice, register)
+
+          when (status) {
+            200 -> promise.resolve(true)
+            null -> promise.reject("ERROR_INITIALIZATION_TIMEOUT", "OMICALL registration did not complete within ${REGISTER_TIMEOUT_MS / 1000}s")
+            else -> {
+              val (errorCode, errorMessage) = OmiRegistrationStatus.getError(status)
+              promise.reject(errorCode, "$errorMessage (Status: $status)")
             }
           }
-          
+        } catch (e: LoginCancelledException) {
+          promise.reject("ERROR_INITIALIZATION_CANCELLED", e.message, e)
         } catch (e: Exception) {
           promise.reject("ERROR_INITIALIZATION_EXCEPTION", "OMICALL initialization failed due to an unexpected error: ${e.message}. Please check your network connection and configuration.", e)
         }
@@ -757,7 +995,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
   @ReactMethod
   fun initCallWithApiKey(data: ReadableMap, promise: Promise) {
     mainScope.launch {
-      var loginResult = false
       val usrName = data.getString("fullName") ?: ""
       val usrUuid = data.getString("usrUuid")  ?: ""
       val apiKey = data.getString("apiKey") ?: ""
@@ -789,31 +1026,29 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
             promise.resolve(false)
             return@withContext
           }
-          // Cleanup before register using logout callback
-          try {
-            omiClientMutex.withLock {
-              val logoutComplete = kotlinx.coroutines.CompletableDeferred<Unit>()
-              OmiClient.getInstance(reactApplicationContext!!).logout {
-                logoutComplete.complete(Unit)
-              }
-              kotlinx.coroutines.withTimeoutOrNull(3000) { logoutComplete.await() }
+          val identity = identityOf("uuid", usrUuid, apiKey, projectId)
+          val isSuccess = { success: Boolean -> success }
+          val register: suspend () -> Boolean = {
+            awaitApiKeyRegistration {
+              OmiClient.registerWithApiKey(
+                apiKey ?: "",
+                usrName ?: "",
+                usrUuid ?: "",
+                phone ?: "",
+                isVideo,
+                firebaseToken,
+                projectId
+              )
             }
-          } catch (e: Exception) {
-            Log.w("OmikitPlugin", "Cleanup warning (expected): ${e.message}")
           }
 
-          omiClientMutex.withLock {
-            loginResult = OmiClient.registerWithApiKey(
-              apiKey ?: "",
-              usrName ?: "",
-              usrUuid ?: "",
-              phone ?: "",
-              isVideo,
-              firebaseToken,
-              projectId
-            )
+          val logouts = logoutCount.get()
+          val addDevice: suspend () -> Unit = {
+            OmiClient.getInstance(reactApplicationContext!!).updatePushToken(firebaseToken, projectId)
           }
-           promise.resolve(loginResult)
+          val loginResult = refreshLoginAfterCall(identity, isSuccess, addDevice, register) ||
+            loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, addDevice, register)
+          promise.resolve(loginResult)
         } catch (e: Exception) {
           Log.e("OmikitPlugin", "❌ Error during API key registration: ${e.message}", e)
           promise.resolve(false)
@@ -1145,6 +1380,8 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     mainScope.launch {
       withContext(Dispatchers.Default) {
         try {
+          onExplicitLogout()
+          awaitSdkStartup()
           OmiClient.getInstance(reactApplicationContext!!).logout()
         } catch (_: Throwable) {
 
@@ -1176,6 +1413,8 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     }
     mainScope.launch {
       try {
+        onExplicitLogout()
+        awaitSdkStartup()
         OmiClient.getInstance(ctx).logout { /* opt-in to internal wait */ }
       } catch (_: Throwable) {
         // ignored — local state still cleaned by the SDK, safe to proceed
@@ -1496,6 +1735,53 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     const val NAME = "OmikitPlugin"
     const val REQUEST_PERMISSIONS_CODE = 1001
     const val REQUEST_OVERLAY_PERMISSION_CODE = 1002
+
+    private const val LOGOUT_TIMEOUT_MS = 3_000L
+    // Service start (4 s) + PJSIP start (8 s) + SIP transaction timeout (32 s), rounded up.
+    private const val REGISTER_TIMEOUT_MS = 45_000L
+
+    // One init (logout + register) at a time. Static: a JS reload creates a new module
+    // instance while the previous init may still be running.
+    private val omiClientMutex = Mutex()
+
+    private const val CALL_POLL_MS = 500L
+    // How long an incoming call rings at most before its SIP call must be there.
+    private const val INCOMING_PUSH_WINDOW_MS = 60_000L
+    // A 503 from the SDK's own timer may belong to an earlier login: wait for the real result.
+    private const val LATE_RESULT_MS = 10_000L
+    private const val DROPPED_RESULT_MS = 1_500L
+
+    /// Every SIP registration result: account ("sip:user@realm") and status code.
+    private val registrationResults = MutableSharedFlow<Pair<String?, Int>>(extraBufferCapacity = 16)
+    private val deviceAddResults = MutableSharedFlow<Boolean>(extraBufferCapacity = 16)
+    private var registrationReceiver: BroadcastReceiver? = null
+
+    /// Main thread only. Kept for the life of the process: a JS reload must not lose results.
+    private fun listenForRegistrationResults(context: Context) {
+      if (registrationReceiver != null) return
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+          val code = intent?.getIntExtra(SipConstants.PARAM_REGISTRATION_CODE, 0) ?: 0
+          // Below 200 the registration is still in progress.
+          if (code >= 200) registrationResults.tryEmit(intent?.getStringExtra(SipConstants.PARAM_ACCOUNT_ID) to code)
+        }
+      }
+      // Exported, like the SDK's own receiver of these broadcasts: with RECEIVER_NOT_EXPORTED they
+      // were not delivered here (Samsung A36, Android 17).
+      ContextCompat.registerReceiver(
+        context,
+        receiver,
+        IntentFilter(BroadcastEventEmitter.getAction(BroadcastEventEmitter.BroadcastAction.REGISTRATION)),
+        ContextCompat.RECEIVER_EXPORTED
+      )
+      registrationReceiver = receiver
+    }
+    private const val ADD_DEVICE_TIMEOUT_MS = 5_000L
+    private const val SDK_STARTUP_TIMEOUT_MS = 8_000L
+    private const val SDK_STARTUP_POLL_MS = 50L
+    private const val FIRST_REGISTER_TIMEOUT_MS = 1_500L
+    private val logoutCount = AtomicInteger()
+    private val refreshCount = AtomicInteger()
 
     // Singleton reference for companion methods to access module instance
     @Volatile var moduleInstance: OmikitPluginModule? = null

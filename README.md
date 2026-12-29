@@ -55,14 +55,14 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 
 | Platform | SDK | Version |
 |----------|-----|---------|
-| Android | omi-sdk | 2.9.9 |
-| iOS | OmiKit | 1.12.5 (CocoaPods or Swift Package Manager) |
+| Android | omi-sdk | 2.9.10 |
+| iOS | OmiKit | 1.12.8 (included in the plugin, or Swift Package Manager) |
 
 ### Platform Requirements
 
 | | Android | iOS |
 |--|---------|-----|
-| **Min SDK** | API 24 (Android 7.0) | iOS 13.0 |
+| **Min SDK** | API 24 (Android 7.0) | iOS 15.0 (since v4.4.0; v4.3.1 and earlier: iOS 13.0) |
 | **Target SDK** | API 36 (Android 16) | — |
 | **Compile SDK** | API 36 | — |
 
@@ -85,7 +85,7 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 | Android native code | ~4.7 MB |
 | iOS native code | ~176 KB |
 
-> **Note:** These sizes are for the plugin only. The native SDKs (OmiKit/OMIKIT) are installed separately via CocoaPods/Maven and will add to the final app size.
+> **Note:** These sizes are for the plugin only. They do not include the native SDKs, which add to the final app size: `OmiKit.xcframework` (iOS) ships inside the npm package, and `omi-sdk` (Android) is downloaded from Maven.
 
 ---
 
@@ -99,9 +99,31 @@ yarn add omikit-plugin
 
 ### iOS
 
+Set the minimum iOS version to 15.0 or higher in `ios/Podfile`:
+
+```ruby
+platform :ios, '15.0'
+```
+
+If your Podfile uses `platform :ios, min_ios_version_supported`, keep that line on React Native 0.76 or
+later (it is already 15.1). On 0.74 and 0.75 it is 13.4, so replace it with the line above. Also set
+**iOS Deployment Target** to 15.0 or higher for your app target in Xcode. Then run:
+
 ```bash
 cd ios && pod install
 ```
+
+OmiKit comes with the plugin (`ios/Frameworks/OmiKit.xcframework`). It is **not** downloaded from
+CocoaPods Trunk, so:
+
+- Do not add `pod 'OmiKit'` to your Podfile. If you have that line from an older setup, remove it and
+  run `pod install` again. Otherwise the app gets two copies of OmiKit.
+- To update OmiKit, update `omikit-plugin`. `pod update OmiKit` has no effect.
+
+> **Building with Xcode 27:** iOS 27 stops an app at launch (signal 5, `EvaluateRuntimeIssueForNoSceneLifecycleAdoption`
+> in the crash log) if it was built with the iOS 27 SDK and does not use the `UIScene` life cycle. This is an
+> iOS rule for the app and does not come from this plugin; React Native apps that start from `AppDelegate` only
+> are affected. Until your app uses `UIScene`, build it with Xcode 26.
 
 #### OmiKit from Swift Package Manager (optional, RN 0.75+)
 
@@ -180,6 +202,15 @@ Match your Kotlin version to your React Native version (RN 0.76 → `1.9.24`) vi
 [
   "expo-build-properties",
   { "android": { "kotlinVersion": "1.9.24" } }
+]
+```
+
+**iOS minimum version (Expo SDK 51 and earlier only):** the plugin needs iOS 15.0. Expo SDK 52 and later already use 15.1; on older SDKs set it in the same `expo-build-properties` entry:
+
+```json
+[
+  "expo-build-properties",
+  { "ios": { "deploymentTarget": "15.1" } }
 ]
 ```
 
@@ -1316,10 +1347,25 @@ await initCallWithUserPassword({
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `startServices()` | `Promise<boolean>` | Initialize SDK. **Call once** on app launch (e.g., `App.tsx` or `index.js`). Do not call multiple times |
-| `initCallWithUserPassword(data)` | `Promise<boolean>` | Login with SIP username/password |
-| `initCallWithApiKey(data)` | `Promise<boolean>` | Login with API key |
+| `initCallWithUserPassword(data)` | `Promise<boolean>` | Login with SIP username/password. Since v4.4.0: updates the device for the current user, logs out first for another user ([details](#logging-in-again)) |
+| `initCallWithApiKey(data)` | `Promise<boolean>` | Login with API key. Since v4.4.0: updates the device for the current user, logs out first for another user ([details](#logging-in-again)) |
 | `logout()` | `Promise<boolean>` | Logout and unregister SIP |
-| `logoutAndWait()` | `Promise<boolean>` | (v4.1.7+) Logout that **resolves only after** the SDK finishes the backend `devices/remove` HTTP call and clears local state. Use before an immediate re-login to avoid race conditions |
+| `logoutAndWait()` | `Promise<boolean>` | (v4.1.7+) Logout that **resolves only after** the SDK finishes the backend `devices/remove` HTTP call and clears local state. Not needed before a login: since v4.4.0 both login methods log a different user out first |
+
+#### Logging in again
+
+You can log in every time the app opens. Since v4.4.0:
+
+- **Same user:** the device record is updated (`devices/add`) without removing it first, so the device keeps receiving calls meanwhile.
+- **Another user**, or a different `realm`, `host`, `projectId`, `apiKey` or `isSkipDevices`: the previous session is logged out first, for at most 3 seconds, then the new login runs.
+
+#### Login during a call
+
+Since v4.4.0 a login never drops a call that is ringing or in progress. It is safe to log in every time the app opens, including when an incoming call opened it:
+
+- **Same user as the current session:** the promise resolves `true` at once, and the login is applied again after the call ends.
+- **Another user, or the first login after updating the plugin:** the promise stays pending until the call ends, then the login runs. Do not block your call screen on it.
+- **`logout()` / `logoutAndWait()` while a login is waiting:** the login is cancelled. `initCallWithApiKey` resolves `false`; `initCallWithUserPassword` rejects.
 
 ### Call Control
 
@@ -1509,7 +1555,6 @@ import {
   needsReLogin,
   findSipNumberByDeviceId,
   getDeviceId,
-  logoutAndWait,
 } from 'omikit-plugin';
 
 
@@ -1518,8 +1563,8 @@ const devices = await getOmiDevices();
 const myDeviceId = await getDeviceId();
 const boundSip = findSipNumberByDeviceId(devices, myDeviceId ?? '');
 if (boundSip !== expectedUsername) {
-  await logoutAndWait();
-  // Then re-login with correct credentials
+  // Log in again with the correct credentials.
+  // initCallWithUserPassword() registers the device again.
 }
 ```
 

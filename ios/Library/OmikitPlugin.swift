@@ -176,22 +176,25 @@ public class OmikitPlugin: RCTEventEmitter {
         reject("INVALID_DATA", "Expected a dictionary with user credentials.", nil)
         return
       }
-      let result = CallManager.shareInstance().initWithUserPasswordEndpoint(params: dataOmi)
-      if result {
+      // Logs the previous session out first; resolves once the new login is applied.
+      CallManager.shareInstance().initWithUserPasswordEndpoint(params: dataOmi) { result in
+        if result {
           resolve(true)
-      } else {
+        } else {
           reject("INIT_FAILED", "Không thể login vào OMI.", nil)
+        }
       }
   }
   
   @objc(initCallWithApiKey:resolver:rejecter:)
-  func initCallWithApiKey(data: Any, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  func initCallWithApiKey(data: Any, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     guard let dataOmi = data as? [String: Any] else {
       reject("INVALID_DATA", "Expected a dictionary with API key.", nil)
       return
     }
-    let result = CallManager.shareInstance().initWithApiKeyEndpoint(params: dataOmi)
-    resolve(result)
+    CallManager.shareInstance().initWithApiKeyEndpoint(params: dataOmi) { result in
+      resolve(result)
+    }
   }
   
   
@@ -480,7 +483,7 @@ public class OmikitPlugin: RCTEventEmitter {
   /// way the local state is now sane).
   @objc(logoutAndWait:rejecter:)
   func logoutAndWait(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) -> Void {
-    OmiClient.logout { success in
+    CallManager.shareInstance().logout { success in
       resolve(success)
     }
   }
