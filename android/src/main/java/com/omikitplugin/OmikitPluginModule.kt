@@ -24,7 +24,6 @@ import com.facebook.react.modules.core.RCTNativeAppEventEmitter
 import com.omikitplugin.constants.*
 import com.omikitplugin.state.CallState
 import com.omikitplugin.utils.OmiKitUtils
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -773,45 +772,32 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     } ?: Log.w("OmikitPlugin", "The SIP stack is still starting, logging out anyway")
   }
 
-  /// omi-sdk sends the logout's devices/remove in the background and does not say when it ends, so
-  /// the server may handle it after the devices/add of the new login and delete the new record.
-  /// Registering takes a few seconds, so an add sent now comes after that remove. The server
-  /// overwrites the record of the same device, so a repeated add changes nothing.
-  private suspend fun addDeviceAgain(addDevice: suspend () -> Unit) {
-    try {
-      withTimeoutOrNull(ADD_DEVICE_TIMEOUT_MS) { addDevice() }
-        ?: Log.w("OmikitPlugin", "Repeated devices/add did not finish in time")
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      Log.w("OmikitPlugin", "Repeated devices/add failed: ${e.message}")
-    }
-  }
-
   /// Registers with [start] and returns the SIP status (200 = success), or null on timeout.
   ///
   /// The callback of omi-sdk alone is not reliable: it drops a result that repeats the previous one
   /// within 1 second (the SDK registers by itself when the app opens), and it can report the 503
-  /// timeout of an earlier login. [registrationResults] has every result with its account.
+  /// timeout of an earlier login or a failure that the SDK is about to retry. [registrationResults]
+  /// has every result with its account.
   private suspend fun awaitRegistration(
     accountId: String,
     start: (callback: (success: Boolean, statusCode: Int) -> Unit) -> Unit
   ): Int? = coroutineScope {
     val registered = CompletableDeferred<Int>()
     val scope = this
-    launch(start = CoroutineStart.UNDISPATCHED) {
-      registrationResults.collect { (account, code) -> if (account == accountId) registered.complete(code) }
-    }
-    start { success, statusCode ->
-      when {
-        success -> registered.complete(200)
-        statusCode == 503 -> scope.launch {
+    val report = { code: Int ->
+      if (code in RETRIED_CODES) {
+        scope.launch {
           delay(LATE_RESULT_MS)
-          registered.complete(503)
+          registered.complete(code)
         }
-        else -> registered.complete(statusCode)
+      } else {
+        registered.complete(code)
       }
     }
+    launch(start = CoroutineStart.UNDISPATCHED) {
+      registrationResults.collect { (account, code) -> if (account == accountId) report(code) }
+    }
+    start { success, statusCode -> report(if (success) 200 else statusCode) }
     val status = withTimeoutOrNull(REGISTER_TIMEOUT_MS) { registered.await() }
     coroutineContext.cancelChildren()
     status
@@ -847,7 +833,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     }
     launch {
       val success = login()
-      if (!success && isDeviceAdded.get() && codes.get() == 0) delay(LATE_RESULT_MS)
+      if (!success && isDeviceAdded.get() && (codes.get() == 0 || codes.get() in RETRIED_CODES)) delay(LATE_RESULT_MS)
       finished.complete(success || (isDeviceAdded.get() && codes.get() == 200))
     }
     val success = withTimeoutOrNull(REGISTER_TIMEOUT_MS) { finished.await() } ?: false
@@ -863,7 +849,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     identity: String,
     isSuccess: (T) -> Boolean,
     isCancelled: () -> Boolean,
-    addDevice: (suspend () -> Unit)?,
     register: suspend () -> T
   ): T {
     while (true) {
@@ -884,7 +869,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
           val result = register()
           if (isSuccess(result) && !isCancelled()) {
             loggedInIdentity = identity
-            if (!isSameUser && addDevice != null) addDeviceAgain(addDevice)
           }
           return result
         }
@@ -898,7 +882,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
   private fun <T> refreshLoginAfterCall(
     identity: String,
     isSuccess: (T) -> Boolean,
-    addDevice: (suspend () -> Unit)?,
     register: suspend () -> T
   ): Boolean {
     if (!isCallInProgress() || loggedInIdentity != identity) return false
@@ -907,7 +890,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     val logouts = logoutCount.get()
     mainScope.launch(Dispatchers.Default) {
       try {
-        val result = loginWhenIdle(identity, isSuccess, { refreshCount.get() != refresh || logoutCount.get() != logouts }, addDevice, register)
+        val result = loginWhenIdle(identity, isSuccess, { refreshCount.get() != refresh || logoutCount.get() != logouts }, register)
         if (!isSuccess(result)) Log.w("OmikitPlugin", "Login after the call failed: $result")
       } catch (e: LoginCancelledException) {
         Log.d("OmikitPlugin", "Login after the call was replaced by a newer login or a logout")
@@ -967,14 +950,11 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
           }
 
           val logouts = logoutCount.get()
-          val addDevice: (suspend () -> Unit)? = if (isSkipDevices) null else {
-            { OmiClient.getInstance(reactApplicationContext!!).updatePushToken(firebaseToken ?: "", projectId) }
-          }
-          if (refreshLoginAfterCall(identity, isSuccess, addDevice, register)) {
+          if (refreshLoginAfterCall(identity, isSuccess, register)) {
             promise.resolve(true)
             return@withContext
           }
-          val status = loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, addDevice, register)
+          val status = loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, register)
 
           when (status) {
             200 -> promise.resolve(true)
@@ -1044,11 +1024,8 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
           }
 
           val logouts = logoutCount.get()
-          val addDevice: suspend () -> Unit = {
-            OmiClient.getInstance(reactApplicationContext!!).updatePushToken(firebaseToken, projectId)
-          }
-          val loginResult = refreshLoginAfterCall(identity, isSuccess, addDevice, register) ||
-            loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, addDevice, register)
+          val loginResult = refreshLoginAfterCall(identity, isSuccess, register) ||
+            loginWhenIdle(identity, isSuccess, { logoutCount.get() != logouts }, register)
           promise.resolve(loginResult)
         } catch (e: Exception) {
           Log.e("OmikitPlugin", "❌ Error during API key registration: ${e.message}", e)
@@ -1748,7 +1725,9 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
     private const val CALL_POLL_MS = 500L
     // How long an incoming call rings at most before its SIP call must be there.
     private const val INCOMING_PUSH_WINDOW_MS = 60_000L
-    // A 503 from the SDK's own timer may belong to an earlier login: wait for the real result.
+    // After these the SDK registers again over the other transport (TCP <-> UDP). A 503 can also
+    // come from the SDK's own timer for an earlier login. Wait for the real result.
+    private val RETRIED_CODES = setOf(408, 503)
     private const val LATE_RESULT_MS = 10_000L
     private const val DROPPED_RESULT_MS = 1_500L
 
@@ -1777,7 +1756,6 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       )
       registrationReceiver = receiver
     }
-    private const val ADD_DEVICE_TIMEOUT_MS = 5_000L
     private const val SDK_STARTUP_TIMEOUT_MS = 8_000L
     private const val SDK_STARTUP_POLL_MS = 50L
     private const val FIRST_REGISTER_TIMEOUT_MS = 1_500L
@@ -1889,21 +1867,24 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
 
     /// Answers the call if [intent] comes from the "Answer" button of the incoming call. The plugin
     /// and the host app's MainActivity may both pass the same intent, and an activity keeps its
-    /// intent across resumes, so each intent answers once, and only the call it was made for.
+    /// intent across resumes, so each intent answers once.
     private fun answerFromIntent(context: Context, intent: Intent) {
       if (!intent.getBooleanExtra(SipServiceConstants.ACTION_IS_INCOMING_CALL, false) ||
         !intent.getBooleanExtra(SipServiceConstants.ACTION_ACCEPT_INCOMING_CALL, false) ||
         intent.getBooleanExtra(EXTRA_ANSWER_HANDLED, false)) return
       intent.putExtra(EXTRA_ANSWER_HANDLED, true)
 
-      val answeredCall = intent.getStringExtra(SipServiceConstants.PARAM_UUID)
-      val currentCall = NotificationService.transactionId
-      if (!answeredCall.isNullOrEmpty() && !currentCall.isNullOrEmpty() && answeredCall != currentCall) {
-        Log.w("OmikitPlugin", "Ignoring the Answer button of an earlier call")
-        return
-      }
       Log.d("OmikitPlugin", "Answering the call from the Answer button")
-      OmiClient.getInstance(context).pickUp()
+      // The SDK answers the call in NotificationService.transactionId, which is the newest call and
+      // not always the one whose notification was tapped. It never answers another call instead.
+      val shownCall = NotificationService.transactionId
+      val answeredCall = intent.getStringExtra(SipServiceConstants.PARAM_UUID)
+      if (!answeredCall.isNullOrEmpty()) NotificationService.transactionId = answeredCall
+      try {
+        OmiClient.getInstance(context).pickUp()
+      } finally {
+        NotificationService.transactionId = shownCall
+      }
     }
 
     fun onGetIntentFromNotification(

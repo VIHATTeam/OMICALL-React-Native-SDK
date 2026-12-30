@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.4.1 [30/12/2026]
+
+### Fix — plugin
+
+- **[FIX] Android: the "Answer" button answers the call of the notification that was tapped**, also when several calls arrive close together. 4.4.0 ignored the tap when the call id of the SIP call was not the one from the push.
+- **[FIX] Android: login waits for the SDK's second attempt.** On networks that block TCP, `omi-sdk` registers again over UDP; the login no longer fails after the first attempt.
+- **[NEW] iOS: a missed-call notification for a call declined because another call was ringing.** It uses the same texts as other missed calls.
+- **[FIX] iOS: no crash when a missed call has no caller number.**
+
+### Upgrade — native SDK
+
+No public API change on either platform; no app code change required.
+
+- **[UPGRADE] iOS `OmiKit 1.12.8 → 1.12.9`.** A second incoming call that arrives while another one is ringing now rings before it is declined (180, then 486), so the switchboard records the ring time.
+- **[UPGRADE] Android `omi-sdk 2.9.10 → 2.9.12`.**
+  - Android 12+: incoming and ongoing call notifications use the system `CallStyle`; the ongoing one has an End button.
+  - Answer and Decline act on the right call when several calls arrive close together.
+  - The call notification disappears at once when the other side hangs up (it stayed about 4 seconds).
+  - Changing network during a call no longer ends the call after 15 seconds.
+  - When registration fails over TCP the SDK tries UDP, and the other way round, and remembers it per network for 24 hours. Apps that set a fixed transport are not affected.
+  - A second push on a slow network no longer cancels the registration in progress.
+  - Switching users no longer loses the new device record when `devices/remove` is slow.
+  - Fewer false video quality warnings.
+  - Call quality logs are sent with the id of their call. They were sent with an empty id, so the server could not link them to a call.
+  - `transaction_id` is no longer null when a call ends after the app has cleared the call information.
+
 ## 4.4.0 [29/12/2026]
 
 ### Change — login updates the device for the same user, logs out first for another user

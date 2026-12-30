@@ -386,8 +386,15 @@ typedef NS_ENUM(NSInteger, OMICallTerminateReason) {
      * Remote party ended the connected call (BYE).
      */
     OMICallTerminateReasonRemoteBye,
+    /**
+     * The SDK declined this incoming call because another incoming call was still
+     * ringing on this phone (since 1.12.9). The PBX received 180 Ringing then 486 Busy
+     * Here. Delivered through the missed-call block so the app can show a
+     * "you had another call" notification; the ringing call is not affected.
+     */
+    OMICallTerminateReasonBusyOnAnotherCall,
 };
-#define OMICallTerminateReasonString(OMICallTerminateReason) [@[@"OMICallTerminateReasonUnknown", @"OMICallTerminateReasonCallCompletedElsewhere", @"OMICallTerminateReasonOriginatorCancel", @"OMICallTerminateReasonRemoteBye"] objectAtIndex:OMICallTerminateReason]
+#define OMICallTerminateReasonString(OMICallTerminateReason) [@[@"OMICallTerminateReasonUnknown", @"OMICallTerminateReasonCallCompletedElsewhere", @"OMICallTerminateReasonOriginatorCancel", @"OMICallTerminateReasonRemoteBye", @"OMICallTerminateReasonBusyOnAnotherCall"] objectAtIndex:OMICallTerminateReason]
 
 
 @interface OMICall : NSObject
