@@ -18,6 +18,7 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 
 - [Compatibility](#compatibility)
 - [Installation](#installation)
+- [Upgrading: Native Changes in Your App](#upgrading-native-changes-in-your-app)
 - [Expo Setup](#expo-setup)
 - [Android Setup](#android-setup)
 - [iOS Setup](#ios-setup)
@@ -148,6 +149,83 @@ flag is ignored with a warning and the bundled framework is used.
 ### Android
 
 No extra steps — permissions are declared in the module's `AndroidManifest.xml`.
+
+---
+
+## Upgrading: Native Changes in Your App
+
+`npm` updates the plugin, not the native files of your app. When you upgrade to **4.4.2**, check these points, then rebuild the app. No JavaScript method or parameter changed since 4.4.0.
+
+| # | Platform | File | Change | Who needs it |
+|---|----------|------|--------|--------------|
+| 1 | Android | `MainActivity` | `super.onCreate(null)` | Apps using `react-native-screens` / React Navigation |
+| 2 | Android, iOS | First screen after login (JS) | Open the call screen with `getInitialCall()` | All apps |
+| 3 | Android, iOS | `MainApplication` / `AppDelegate` | Call `clearOnPremiseInfo` | Only apps going back from on-premise to the OMI cloud |
+| 4 | iOS | `AppDelegate` | Production environment in release builds | Apps that always use `SANDBOX` |
+| 5 | iOS | `Podfile`, Xcode | iOS 15.0 or higher, no `pod 'OmiKit'` | Apps coming from 4.3.1 or older; see [iOS installation](#ios) |
+
+**Expo:** you do not edit native files. Points 1 and 4 do not need a change in `MainActivity` or `AppDelegate`: the Expo template already calls `super.onCreate(null)`, and the environment is a [plugin option](#plugin-options). Do point 2, and set the iOS deployment target ([step 3](#3-native-build-settings)).
+
+#### 1. Android: `super.onCreate(null)`
+
+If Android has killed your app in the background and an incoming call opens it again, `react-native-screens` crashes while restoring its screens (`Screen fragments should never be restored`), and the call is lost.
+
+```kotlin
+// android/app/src/main/java/.../MainActivity.kt
+import android.os.Bundle
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(null) // not super.onCreate(savedInstanceState)
+  }
+}
+```
+
+```java
+// MainActivity.java
+@Override
+protected void onCreate(Bundle savedInstanceState) {
+  super.onCreate(null);
+}
+```
+
+To test it: open the app, press Home, run `adb shell am kill <your.package>`, then call the device.
+
+#### 2. Open the call screen when the app is opened by a call
+
+A call answered from the notification can connect before your screens listen to `onCallStateChanged`. See [Cold Start Call Handling](#cold-start-call-handling) for the code.
+
+#### 3. Going back from on-premise to the OMI cloud
+
+`setOnPremiseInfo` saves its values on the device, so removing the call is not enough: devices that already ran it keep using the on-premise servers. Call this once at the same place instead:
+
+```kotlin
+OmiClient.clearOnPremiseInfo(this) // Android: MainApplication.onCreate(), before SoLoader.init
+```
+
+```objc
+[OmiClient clearOnPremiseInfo]; // iOS: AppDelegate, before setEnviroment
+```
+
+#### 4. iOS: environment per build type
+
+Release builds (TestFlight, App Store) must use the production environment, otherwise VoIP pushes do not arrive:
+
+```objc
+#ifdef DEBUG
+  [OmiClient setEnviroment:KEY_OMI_APP_ENVIROMENT_SANDBOX
+               userNameKey:@"full_name"
+                   maxCall:1
+              callKitImage:@"call_image"
+              typePushVoip:TYPE_PUSH_CALLKIT_DEFAULT];
+#else
+  [OmiClient setEnviroment:KEY_OMI_APP_ENVIROMENT_PRODUCTION
+               userNameKey:@"full_name"
+                   maxCall:1
+              callKitImage:@"call_image"
+              typePushVoip:TYPE_PUSH_CALLKIT_DEFAULT];
+#endif
+```
 
 ---
 
@@ -426,6 +504,14 @@ Your main Activity must handle incoming call intents from the SDK. Add the follo
 > **Important:** The `${applicationId}.ACTION_INCOMING_CALL` action ensures incoming calls show correctly on **lock screen** for Android 9-14. Without this, the default dialer may intercept the intent instead of your app.
 
 > **Answer button (v4.4.0+):** the plugin answers the call when the user taps **Answer** on the incoming-call notification, also when the phone has to be unlocked first. You do not need any code in `MainActivity`. Existing code that calls `OmikitPluginModule.onGetIntentFromNotification(...)` can stay; each tap answers only once.
+
+> **Using `react-native-screens` (React Navigation)?** `MainActivity` must call `super.onCreate(null)`, not `super.onCreate(savedInstanceState)`, as the `react-native-screens` setup requires. Otherwise the app crashes when Android has killed it in the background and an incoming call opens it again, and that call is lost.
+>
+> ```kotlin
+> override fun onCreate(savedInstanceState: Bundle?) {
+>   super.onCreate(null)
+> }
+> ```
 
 ### 3. Firebase Cloud Messaging (FCM)
 
@@ -2307,17 +2393,34 @@ await triggerKeepAlivePing();
 
 ### Cold Start Call Handling
 
-When the app is launched from a push notification:
+When the user answers from the notification, the call can connect before your screens listen to `onCallStateChanged`, so that event is missed. Ask for the current call when the first screen after login opens, and each time the app comes back to the foreground:
 
 ```typescript
-// Call this in your app's entry point
-const initialCall = await getInitialCall();
+const isCallScreenOpen = useRef(false); // set it to false when the call screen closes
 
-if (initialCall) {
-  // There's a pending call — navigate to call screen
-  console.log('Pending call from:', initialCall.callerNumber);
-}
+const openCurrentCall = useCallback(async () => {
+  const call = await getInitialCall(); // no call: false on Android, null on iOS
+  if (!call || isCallScreenOpen.current) return;
+
+  isCallScreenOpen.current = true;
+  navigation.navigate('CallScreen', {
+    callerNumber: call.callerNumber,
+    status: call.status, // OmiCallState.confirmed (5): already answered, show the active call
+    isVideo: call.isVideo,
+    isOutgoing: call.incoming === false, // `incoming` is Android only
+  });
+}, [navigation]);
+
+useEffect(() => {
+  openCurrentCall();
+  const sub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') openCurrentCall();
+  });
+  return () => sub.remove();
+}, [openCurrentCall]);
 ```
+
+On Android `getInitialCall()` waits up to 4 seconds for a call before it returns `false`; do not block your UI on it.
 
 ---
 

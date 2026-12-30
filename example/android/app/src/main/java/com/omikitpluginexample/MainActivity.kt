@@ -30,7 +30,9 @@ class MainActivity : ReactActivity() {
        private var reactApplicationContext: ReactApplicationContext? = null
 
          override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // null, not savedInstanceState: react-native-screens cannot restore its fragments and
+        // crashes when an incoming call reopens the app after Android has killed it.
+        super.onCreate(null)
             FirebaseApp.initializeApp(this);
         val reactInstanceManager: ReactInstanceManager = reactNativeHost.reactInstanceManager
         val currentContext = reactInstanceManager.currentReactContext

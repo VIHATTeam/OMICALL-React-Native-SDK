@@ -214,6 +214,14 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
 
     private val handler = Handler(Looper.getMainLooper())
 
+  /// Whether the current call is an incoming one, for what is reported to JS. [isIncoming] alone
+  /// is not enough: when a push starts the app, the call rings before this module exists.
+  private fun isIncomingCall(): Boolean = when (OmiClient.callDirection) {
+    "inbound" -> true
+    "outbound" -> false
+    else -> isIncoming
+  }
+
   override fun incomingReceived(callerId: Int?, phoneNumber: String?, isVideo: Boolean?) {
     isIncoming = true;
     isAnswerCall = false; // Reset answer state for new incoming call
@@ -239,6 +247,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       transactionId: String?,
   ) {
       isAnswerCall = true
+      val incoming = isIncomingCall()
 
       Handler(Looper.getMainLooper()).postDelayed({
           val typeNumber = OmiKitUtils().checkTypeNumber(phoneNumber ?: "")
@@ -247,7 +256,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
           val eventData = mapOf(
               "callerNumber" to (phoneNumber ?: ""),
               "isVideo" to (isVideo ?: true),
-              "incoming" to isIncoming,
+              "incoming" to incoming,
               "transactionId" to (transactionId ?: ""),
               "status" to CallState.confirmed.value,
               "typeNumber" to typeNumber
@@ -295,7 +304,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
       val map: WritableMap = WritableNativeMap().apply {
           putString("callerNumber", "")
           putBoolean("isVideo", NotificationService.isVideo)
-          putBoolean("incoming", isIncoming)
+          putBoolean("incoming", isIncomingCall())
           putString("transactionId", "")
           putString("_id", "")
           putInt("status", CallState.connecting.value)
@@ -1089,7 +1098,7 @@ class OmikitPluginModule(reactContext: ReactApplicationContext?) :
 
       val map: WritableMap = WritableNativeMap().apply {
           putString("callerNumber", phoneNumber)
-          putBoolean("incoming", call.direction == "inbound")
+          putBoolean("incoming", isIncomingCall())
           putInt("_id", call.id)
           putInt("status", call.state)
           putBoolean("muted", false)
