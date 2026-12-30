@@ -25,6 +25,7 @@ import {
   OmiCallEvent,
   OmiCallState,
   toggleMute,
+  dropCall
 } from 'omikit-plugin';
 
 import {
@@ -46,6 +47,7 @@ const STATUS_DESCRIPTIONS: Record<number, string> = {
   [OmiCallState.confirmed]: 'Call started',
   [OmiCallState.disconnected]: 'Call ended',
   [OmiCallState.hold]: 'On hold',
+  [OmiCallState.incoming]: 'Ringing Incoming call',
 };
 
 // Audio device names
@@ -241,11 +243,12 @@ export const DialCallScreen = ({ route }: { route: { params: RouteParams } }) =>
   // End current call
   const handleEndCall = useCallback(() => {
     setIsEnding(true);
-    endCall();
+    // endCall();
+    dropCall();
     // Fallback: navigate after 3s if disconnected event doesn't arrive
     setTimeout(() => {
       navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
-    }, 3000);
+    }, 1000);
   }, [navigation]);
 
   // Answer incoming call
