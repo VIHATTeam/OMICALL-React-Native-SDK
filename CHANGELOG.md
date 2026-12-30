@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.4.3 [30/12/2026]
+
+iOS only. No public API change; no app code change required.
+
+- **[UPGRADE] iOS `OmiKit 1.12.9 → 1.12.10`.** A second incoming call that is declined because another call is ringing now appears in the iPhone's Recents with the caller's number and name. It was listed without a number ("Unknown"). With phone masking on, the masked number is shown.
+
 ## 4.4.2 [30/12/2026]
 
 - **[FIX] Android: `incoming` is now right for incoming calls** in `getInitialCall()`, and in the `connecting` and `confirmed` events when a push started the app. It was `false`, as for an outgoing call.

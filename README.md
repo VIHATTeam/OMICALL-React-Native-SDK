@@ -57,7 +57,7 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 | Platform | SDK | Version |
 |----------|-----|---------|
 | Android | omi-sdk | 2.9.12 |
-| iOS | OmiKit | 1.12.9 (included in the plugin, or Swift Package Manager) |
+| iOS | OmiKit | 1.12.10 (included in the plugin, or Swift Package Manager) |
 
 ### Platform Requirements
 
@@ -154,7 +154,7 @@ No extra steps — permissions are declared in the module's `AndroidManifest.xml
 
 ## Upgrading: Native Changes in Your App
 
-`npm` updates the plugin, not the native files of your app. When you upgrade to **4.4.2**, check these points, then rebuild the app. No JavaScript method or parameter changed since 4.4.0.
+`npm` updates the plugin, not the native files of your app. When you upgrade to **4.4.2 or later**, check these points, then rebuild the app. No JavaScript method or parameter changed since 4.4.0.
 
 | # | Platform | File | Change | Who needs it |
 |---|----------|------|--------|--------------|
