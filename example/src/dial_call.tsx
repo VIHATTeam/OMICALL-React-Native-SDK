@@ -282,6 +282,15 @@ export const DialCallScreen = ({ route }: { route: { params: RouteParams } }) =>
     handlePermissionRequest,
   ]);
 
+  // The call may have been answered while this screen was opening
+  useEffect(() => {
+    getInitialCall().then((call: any) => {
+      if (call && call.status === OmiCallState.confirmed) {
+        setCurrentStatus(OmiCallState.confirmed);
+      }
+    });
+  }, []);
+
   // Disable hardware back button
   useEffect(() => {
     const onBackPress = () => true;

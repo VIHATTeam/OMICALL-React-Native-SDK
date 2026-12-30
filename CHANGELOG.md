@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.4.2 [30/12/2026]
+
+- **[FIX] Android: `incoming` is now right for incoming calls** in `getInitialCall()`, and in the `connecting` and `confirmed` events when a push started the app. It was `false`, as for an outgoing call.
+- **[DOCS] Opening the call screen after answering from the notification.** The call can connect before the app listens to `onCallStateChanged`; the README now shows how to open the call screen with `getInitialCall()`. The example app does the same.
+- **[DOCS] Android: apps with `react-native-screens` must call `super.onCreate(null)` in `MainActivity`.** Otherwise an incoming call crashes the app after Android has killed it in the background. The example app had this mistake.
+- **[DOCS] README: new section "Upgrading: Native Changes in Your App"**, listing what to check in `MainActivity`, `MainApplication`, `AppDelegate` and the Podfile.
+
 ## 4.4.1 [30/12/2026]
 
 ### Fix — plugin

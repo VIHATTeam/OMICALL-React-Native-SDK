@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Platform, StyleSheet, View, DeviceEventEmitter, Text, ScrollView, Alert } from 'react-native';
+import { AppState, Platform, StyleSheet, View, DeviceEventEmitter, Text, ScrollView, Alert } from 'react-native';
 import {
   check,
   request,
@@ -171,17 +171,6 @@ export const HomeScreen = () => {
     }
   };
 
-  // Check for initial call when app opens from killed state
-  const checkInitCall = useCallback(async () => {
-    const callingInfo = await getInitialCall();
-    console.log('getInitialCall:', callingInfo);
-
-    if (callingInfo && callingInfo !== false) {
-      const { callerNumber } = callingInfo as any;
-      console.log('Initial call from:', callerNumber);
-    }
-  }, []);
-
   // Check and request microphone permission
   const checkPermission = useCallback(async () => {
     try {
@@ -233,6 +222,23 @@ export const HomeScreen = () => {
     [navigation]
   );
 
+  // Open the call screen for a call that is already there. When the app is opened
+  // from the call notification, the call can be answered before this screen
+  // listens to onCallStateChanged, so that event is missed.
+  const checkInitCall = useCallback(async () => {
+    const call = await getInitialCall();
+    console.log('getInitialCall:', call);
+
+    if (!call || LiveData.isOpenedCall) return;
+    if (call.status === OmiCallState.disconnected) return;
+    navigateToCallScreen(
+      call.callerNumber,
+      call.status,
+      call.incoming === false,
+      call.isVideo === true
+    );
+  }, [navigateToCallScreen]);
+
   // Handle call state changes from native SDK
   const onCallStateChanged = useCallback(
     (data: any) => {
@@ -281,6 +287,15 @@ export const HomeScreen = () => {
     // If needsReLogin === true, user will be alerted and forced back to Login.
     runDeviceCheck();
   }, [checkInitCall, checkPermission, runDeviceCheck]);
+
+  // The app was in the background and is opened again, e.g. from the notification
+  // of the current call.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !LiveData.isOpenedCall) checkInitCall();
+    });
+    return () => sub.remove();
+  }, [checkInitCall]);
 
   // Register event listeners on the global DeviceEventEmitter — the JS
   // counterpart of native RCTDeviceEventEmitter that the SDK emits on.
