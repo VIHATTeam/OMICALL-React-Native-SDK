@@ -25,7 +25,7 @@ import {
   getUserInfo,
   getOmiDevices,
   isCurrentDeviceRegistered,
-  needsReLogin,
+  needsReLogin, 
 } from 'omikit-plugin';
 
 import { LiveData } from './livedata';
@@ -98,7 +98,7 @@ export const HomeScreen = () => {
   // app or the backend cleaned up the device record, the local session is stale
   // and the PBX will never route incoming calls here.
   const runDeviceCheck = useCallback(
-    async (opts: { showAlertOnPass?: boolean } = {}) => {
+    async (opts: { showAlert?: boolean } = {}) => {
       try {
         console.log('[DEVICE_CHECK] === AFTER LOGIN (Home screen) ===');
         const localDeviceId = await getDeviceId();
@@ -124,6 +124,10 @@ export const HomeScreen = () => {
           localAppId,
         });
 
+        // The automatic check on mount only updates the info box; alerts are
+        // shown when the user taps RE-CHECK.
+        if (!opts.showAlert) return;
+
         if (needsRelogin) {
           // SIP user is set locally but backend has no matching device entry.
           // Show alert and force re-login — there is no other recovery path.
@@ -137,7 +141,7 @@ export const HomeScreen = () => {
             ],
             { cancelable: false }
           );
-        } else if (opts.showAlertOnPass) {
+        } else {
           Alert.alert(
             'Device Check OK',
             `localDeviceId: ${localDeviceId ?? 'null'}\n` +
@@ -149,7 +153,7 @@ export const HomeScreen = () => {
         }
       } catch (error) {
         console.log('[DEVICE_CHECK] Error:', error);
-        if (opts.showAlertOnPass) {
+        if (opts.showAlert) {
           Alert.alert('Device Check Error', String(error));
         }
       }
@@ -248,7 +252,7 @@ export const HomeScreen = () => {
       if (status === OmiCallState.incoming) {
         // Skip if already on a call screen — prevents double navigation
         // (SDK may fire incoming twice: first with isVideo=false, then isVideo=true)
-        if (LiveData.isOpenedCall) return;
+        // if (LiveData.isOpenedCall) return; 
         navigateToCallScreen(callerNumber, status, false, isVideo === true);
       }
 
@@ -284,7 +288,7 @@ export const HomeScreen = () => {
     checkInitCall();
     checkPermission();
     // Verify backend device registration once after login lands on Home.
-    // If needsReLogin === true, user will be alerted and forced back to Login.
+    // Silent: only fills the info box (no popup); RE-CHECK shows the alerts.
     runDeviceCheck();
   }, [checkInitCall, checkPermission, runDeviceCheck]);
 
@@ -408,12 +412,12 @@ export const HomeScreen = () => {
           <Text style={styles.sectionTitle}>Device Registration Check</Text>
           <Text style={styles.sectionHint}>
             Auto-checked on mount. Verifies this device is still registered on
-            the OMI backend for the current SIP user. If not, you will be
-            forced to log out and log in again.
+            the OMI backend for the current SIP user. Tap RE-CHECK to see the
+            result (and log in again if the session is stale).
           </Text>
           <CustomButton
             title="RE-CHECK DEVICE REGISTRATION"
-            callback={() => runDeviceCheck({ showAlertOnPass: true })}
+            callback={() => runDeviceCheck({ showAlert: true })}
             style={styles.button}
           />
 

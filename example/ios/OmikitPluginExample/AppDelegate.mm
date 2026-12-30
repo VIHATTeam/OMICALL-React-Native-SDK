@@ -28,7 +28,41 @@
   self.initialProps = @{};
 
   // ----- Start OmiKit Config ------
-  [OmiClient setEnviroment:KEY_OMI_APP_ENVIROMENT_SANDBOX userNameKey:@"full_name" maxCall:2 callKitImage:@"call_image" typePushVoip:TYPE_PUSH_CALLKIT_DEFAULT];
+
+  // ----- On-Premise Endpoint Configuration (OmiKit 1.11.23+) ------
+  // Uncomment and fill in the customer's on-premise hosts to route SDK traffic
+  // to self-hosted infrastructure instead of the default OMI cloud. Each field
+  // is optional — set only what the customer overrides. Config is persisted in
+  // NSUserDefaults, so this call is only needed on first install (subsequent
+  // launches read the saved values). MUST be called BEFORE any other OmiClient
+  // API (setEnviroment / login / startService) to avoid the first SDK HTTP
+  // request hitting default cloud endpoints.
+  //
+  // [OmiClient setOnPremiseInfoWithMobileSdkHost:@"mobile-sdk.your-company.com"
+  //                                callEventHost:nil
+  //                                publicApiHost:@"public-api.your-company.com"
+  //                                 pushInfoHost:@"push-info.your-company.com"
+  //                                  app2AppHost:nil
+  //                                logUploadHost:@"log.your-company.com"
+  //                                     sipProxy:@"sip.your-company.com"
+  //                                   stunServer:@"stun.your-company.com:3478"
+  //                                   turnServer:@"turn.your-company.com:3478"
+  //                                 turnUsername:@"YOUR_TURN_USERNAME"
+  //                                 turnPassword:@"YOUR_TURN_PASSWORD"];
+
+#ifdef DEBUG
+    [OmiClient setEnviroment:KEY_OMI_APP_ENVIROMENT_SANDBOX
+                userNameKey:@"full_name"
+                    maxCall:1
+               callKitImage:@"call_image"
+               typePushVoip:TYPE_PUSH_CALLKIT_DEFAULT];
+#else
+  [OmiClient setEnviroment:KEY_OMI_APP_ENVIROMENT_PRODUCTION
+              userNameKey:@"full_name"
+                  maxCall:1
+             callKitImage:@"call_image"
+             typePushVoip:TYPE_PUSH_CALLKIT_DEFAULT];
+#endif
   
   self.provider = [[CallKitProviderDelegate alloc] initWithCallManager:[OMISIPLib sharedInstance].callManager];
   self.voipRegistry = [[PKPushRegistry alloc] initWithQueue:dispatch_get_main_queue()];
