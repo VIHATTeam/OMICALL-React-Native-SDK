@@ -258,8 +258,11 @@ class CallManager {
             return // No missed call to show
           }
 
-          let statusAnswer = OmiClient.checkHasShowMissedCall(call.omiId ?? "")
-          if (!statusAnswer) {
+          // A call declined because another call was ringing may have no omiId, and the check
+          // answers "do not show" for an empty one.
+          let omiId = call.omiId ?? ""
+          let isDeclinedAsBusy = call.terminateReason == .busyOnAnotherCall
+          if !(isDeclinedAsBusy && omiId.isEmpty), !OmiClient.checkHasShowMissedCall(omiId) {
             return // Do not show missed call notification 
           }
           
@@ -267,7 +270,7 @@ class CallManager {
           switch call.terminateReason {
           case .callCompletedElsewhere:
             return
-          case .originatorCancel, .unknown:
+          case .originatorCancel, .unknown, .busyOnAnotherCall:
             break // Tiếp tục show
           default:
             return
@@ -284,7 +287,7 @@ class CallManager {
             let nameShow =  callerName.count > 0 ? callerName : nameCallerNumber
               content.body = message.isEmpty ? nameShow : "\(message) \(nameShow)"
           } else {
-              content.body = "\(message) \(call.callerNumber!)"
+              content.body = message
           }
 
           content.sound    = .default

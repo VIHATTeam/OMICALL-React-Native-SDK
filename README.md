@@ -55,8 +55,8 @@ The [omikit-plugin](https://www.npmjs.com/package/omikit-plugin) enables VoIP/SI
 
 | Platform | SDK | Version |
 |----------|-----|---------|
-| Android | omi-sdk | 2.9.10 |
-| iOS | OmiKit | 1.12.8 (included in the plugin, or Swift Package Manager) |
+| Android | omi-sdk | 2.9.12 |
+| iOS | OmiKit | 1.12.9 (included in the plugin, or Swift Package Manager) |
 
 ### Platform Requirements
 
