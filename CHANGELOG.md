@@ -11,7 +11,7 @@ Native SDK upgrade. No public API change; no app code change required.
   - A call whose cancel message was lost no longer stays "ringing" for minutes or hours, which made the phone look busy. The SDK now ends it (480).
   - Android no longer freezes the app while a call is ringing.
   - A push that arrives while the previous connection is closing registers the phone again.
-  - **[CHANGE] The phone unregisters from the switchboard 4–8 seconds after the app goes to the background without a call**, and registers again when the app is opened. In the background, calls arrive through the push only, so the app must log in with a valid FCM token. An app that logs in without a device registration (`isSkipDevices: true`) gets no calls while it is in the background, unless it runs its own foreground service.
+  - **[CHANGE] The phone unregisters from the switchboard 4–8 seconds after the app goes to the background without a call**, and registers again when the app is opened. In the background, calls arrive through the push only, so the device must be registered with a valid FCM token. Apps that log in with `isSkipDevices: true` and register the device through the API themselves keep receiving calls as before.
 - **[UPGRADE] iOS `OmiKit 1.12.10 → 1.12.11`.**
   - A slow or blocked STUN server no longer delays a call by up to 12.8 seconds or makes it fail; a call waits for it at most 1.5 seconds.
   - Fix: the app no longer freezes after a video call is answered from the lock screen or in the background.
